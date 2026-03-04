@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 
 from vamp import __version__
+from vamp.beats import DEFAULT_CHECKPOINT as DEFAULT_BEAT_CHECKPOINT
+from vamp.beats import save_beats
 from vamp.separator import (
     DEFAULT_MODEL,
     DEFAULT_MODEL_DIR,
@@ -93,6 +95,34 @@ def build_parser() -> argparse.ArgumentParser:
         help="Enable debug logging.",
     )
 
+    beats = subparsers.add_parser(
+        "beats",
+        help="Extract beat and downbeat timestamps from an audio file.",
+    )
+    beats.add_argument("input", type=Path, help="Path to the input audio file.")
+    beats.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        default=None,
+        help="Output JSON path (default: outputs/<stem>_beats.json).",
+    )
+    beats.add_argument(
+        "--checkpoint",
+        default=DEFAULT_BEAT_CHECKPOINT,
+        help="Beat This! checkpoint name or local path.",
+    )
+    beats.add_argument(
+        "--device",
+        default=None,
+        help="Torch device (default: auto-detect cuda/cpu).",
+    )
+    beats.add_argument(
+        "--dbn",
+        action="store_true",
+        help="Use madmom DBN postprocessor instead of minimal.",
+    )
+
     return parser
 
 
@@ -123,6 +153,26 @@ def main(argv: list[str] | None = None) -> int:
         print("\nGenerated stems:")
         for stem in stems:
             print(f"  {stem}")
+        return 0
+
+    if args.command == "beats":
+        output = args.output or (DEFAULT_OUTPUT_DIR / f"{args.input.stem}_beats.json")
+        try:
+            data = save_beats(
+                args.input,
+                output,
+                checkpoint_path=args.checkpoint,
+                device=args.device,
+                dbn=args.dbn,
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+
+        print(
+            f"Saved {len(data['beats'])} beats and {len(data['downbeats'])} downbeats "
+            f"(~{data['bpm']} BPM) -> {output.expanduser().resolve()}"
+        )
         return 0
 
     parser.error(f"Unknown command: {args.command}")
