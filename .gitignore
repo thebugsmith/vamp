@@ -1,0 +1,22 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+
+# Local ML models and generated audio outputs
+models/*.onnx
+models/*.pth
+models/*.ckpt
+models/*.yaml
+models/*.json
+!models/.gitkeep
+outputs/
+*.wav
+*.mp3
+*.flac
+*.m4a
+*.ogg
