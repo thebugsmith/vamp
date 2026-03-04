@@ -20,3 +20,5 @@ outputs/
 *.flac
 *.m4a
 *.ogg
+*.webm
+*.opus
