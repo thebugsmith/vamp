@@ -10,6 +10,7 @@ from pathlib import Path
 from vamp import __version__
 from vamp.beats import DEFAULT_CHECKPOINT as DEFAULT_BEAT_CHECKPOINT
 from vamp.beats import save_beats
+from vamp.chords import save_chords
 from vamp.separator import (
     DEFAULT_MODEL,
     DEFAULT_MODEL_DIR,
@@ -123,6 +124,36 @@ def build_parser() -> argparse.ArgumentParser:
         help="Use madmom DBN postprocessor instead of minimal.",
     )
 
+    chords = subparsers.add_parser(
+        "chords",
+        help="Detect chords using lv-chordia and optionally snap them to beats.",
+    )
+    chords.add_argument("input", type=Path, help="Path to the input audio file.")
+    chords.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        default=None,
+        help="Output JSON path (default: outputs/<stem>_chords.json).",
+    )
+    chords.add_argument(
+        "--beats",
+        type=Path,
+        default=None,
+        help="Optional beats JSON from `vamp beats` for beat-snapping.",
+    )
+    chords.add_argument(
+        "--chord-dict",
+        default="submission",
+        choices=("submission", "ismir2017", "full"),
+        help="lv-chordia chord dictionary (default: submission).",
+    )
+    chords.add_argument(
+        "--device",
+        default=None,
+        help="Torch device (default: auto-detect cuda/cpu).",
+    )
+
     return parser
 
 
@@ -172,6 +203,27 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"Saved {len(data['beats'])} beats and {len(data['downbeats'])} downbeats "
             f"(~{data['bpm']} BPM) -> {output.expanduser().resolve()}"
+        )
+        return 0
+
+    if args.command == "chords":
+        output = args.output or (DEFAULT_OUTPUT_DIR / f"{args.input.stem}_chords.json")
+        try:
+            data = save_chords(
+                args.input,
+                output,
+                beats_path=args.beats,
+                chord_dict_name=args.chord_dict,
+                device=args.device,
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+
+        snapped_label = "beat-snapped" if data["beat_snapped"] else "raw"
+        print(
+            f"Saved {len(data['chords'])} {snapped_label} chord segments "
+            f"({len(data['raw_chords'])} raw) -> {output.expanduser().resolve()}"
         )
         return 0
 
