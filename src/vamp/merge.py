@@ -1,0 +1,504 @@
+"""Merge beats, chords, and word-level lyrics into song.json and render chord sheets."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+NOTE_NAMES_SHARP = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+NOTE_NAMES_FLAT = ("C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B")
+FLAT_KEY_INDICES = {1, 3, 5, 8, 10}  # Db, Eb, F, Ab, Bb
+
+NOTE_TO_PC: dict[str, int] = {
+    "C": 0,
+    "B#": 0,
+    "C#": 1,
+    "Db": 1,
+    "D": 2,
+    "D#": 3,
+    "Eb": 3,
+    "E": 4,
+    "Fb": 4,
+    "F": 5,
+    "E#": 5,
+    "F#": 6,
+    "Gb": 6,
+    "G": 7,
+    "G#": 8,
+    "Ab": 8,
+    "A": 9,
+    "A#": 10,
+    "Bb": 10,
+    "B": 11,
+    "Cb": 11,
+}
+
+# Standard guitar open chords (root pitch class, is_minor).
+OPEN_GUITAR_CHORDS: set[tuple[int, bool]] = {
+    (0, False),  # C
+    (7, False),  # G
+    (2, False),  # D
+    (9, False),  # A
+    (4, False),  # E
+    (9, True),   # Am
+    (4, True),   # Em
+    (2, True),   # Dm
+}
+
+# Diatonic triad qualities per semitone degree offset.
+MAJOR_SCALE_TRIADS: tuple[tuple[int, bool, float], ...] = (
+    (0, False, 1.35),  # I   (tonic bonus)
+    (2, True, 1.0),    # ii
+    (4, True, 0.9),    # iii
+    (5, False, 1.15),  # IV
+    (7, False, 1.2),   # V
+    (9, True, 1.05),   # vi
+    (11, True, 0.6),   # vii°
+)
+MINOR_SCALE_TRIADS: tuple[tuple[int, bool, float], ...] = (
+    (0, True, 1.35),   # i   (tonic bonus)
+    (2, True, 0.6),    # ii°
+    (3, False, 1.05),  # III
+    (5, True, 1.15),   # iv
+    (7, True, 1.0),    # v
+    (7, False, 1.15),  # V   (harmonic minor dominant)
+    (8, False, 1.0),   # VI
+    (10, False, 1.0),  # VII
+)
+
+
+def parse_chord_label(label: str) -> tuple[int, str, str] | None:
+    """Parse a Harte/JAMS chord string like 'Eb:maj' or 'F:min7/C'.
+
+    Returns (root_pc, quality, bass) or None for 'N'/unknown.
+    """
+    if not label or label in {"N", "X"}:
+        return None
+    main_part, _, bass = label.partition("/")
+    root_str, _, quality = main_part.partition(":")
+    pc = NOTE_TO_PC.get(root_str)
+    if pc is None:
+        return None
+    return pc, quality, bass
+
+
+def _is_minor_quality(quality: str) -> bool:
+    q = quality.lower()
+    return q.startswith("min") or (q.startswith("m") and not q.startswith("maj")) or q.startswith("dim")
+
+
+def format_chord(label: str, *, transpose: int = 0, use_flats: bool = False) -> str:
+    """Convert Harte label (e.g. 'F:min7') into compact chord-sheet notation ('Fm7')."""
+    parsed = parse_chord_label(label)
+    if parsed is None:
+        return label
+    pc, quality, bass = parsed
+    names = NOTE_NAMES_FLAT if use_flats else NOTE_NAMES_SHARP
+    root = names[(pc + transpose) % 12]
+
+    q = quality.lower()
+    if q in ("", "maj"):
+        suffix = ""
+    elif q == "min":
+        suffix = "m"
+    elif q.startswith("min"):
+        suffix = "m" + quality[3:]
+    elif q == "maj7":
+        suffix = "maj7"
+    elif q == "maj6":
+        suffix = "6"
+    elif q == "min6":
+        suffix = "m6"
+    elif q == "7":
+        suffix = "7"
+    elif q == "dim":
+        suffix = "dim"
+    elif q == "dim7":
+        suffix = "dim7"
+    elif q == "hdim7":
+        suffix = "m7b5"
+    elif q == "aug":
+        suffix = "aug"
+    elif q.startswith("sus"):
+        suffix = quality
+    else:
+        suffix = quality
+
+    result = f"{root}{suffix}"
+    if bass:
+        bass_pc = NOTE_TO_PC.get(bass)
+        if bass_pc is not None:
+            result = f"{result}/{names[(bass_pc + transpose) % 12]}"
+    return result
+
+
+def estimate_key(chords: list[dict]) -> dict:
+    """Estimate musical key by scoring chord durations against all 24 major/minor keys."""
+    # Accumulate duration per (root_pc, is_minor).
+    durations: dict[tuple[int, bool], float] = {}
+    first_chord: tuple[int, bool] | None = None
+    last_chord: tuple[int, bool] | None = None
+
+    for seg in chords:
+        parsed = parse_chord_label(seg["chord"])
+        if parsed is None:
+            continue
+        dur = max(0.0, float(seg["end"]) - float(seg["start"]))
+        if dur <= 0:
+            continue
+        key = (parsed[0], _is_minor_quality(parsed[1]))
+        durations[key] = durations.get(key, 0.0) + dur
+        if first_chord is None:
+            first_chord = key
+        last_chord = key
+
+    if not durations:
+        return {"key": "Unknown", "tonic": None, "mode": None, "confidence": 0.0, "use_flats": False}
+
+    total_dur = sum(durations.values())
+    best_score = -1.0
+    best_tonic = 0
+    best_mode = "major"
+    second_score = 0.0
+
+    for tonic in range(12):
+        for mode, template in (("major", MAJOR_SCALE_TRIADS), ("minor", MINOR_SCALE_TRIADS)):
+            score = 0.0
+            for offset, is_min, weight in template:
+                score += durations.get(((tonic + offset) % 12, is_min), 0.0) * weight
+            # Mild musical tie-breaker for opening/closing on the tonic chord.
+            tonic_key = (tonic, mode == "minor")
+            if first_chord == tonic_key:
+                score += total_dur * 0.05
+            if last_chord == tonic_key:
+                score += total_dur * 0.08
+            if score > best_score:
+                second_score = best_score
+                best_score = score
+                best_tonic = tonic
+                best_mode = mode
+            elif score > second_score:
+                second_score = score
+
+    use_flats = best_tonic in FLAT_KEY_INDICES or (best_mode == "minor" and best_tonic in {0, 2, 5, 7, 10})
+    names = NOTE_NAMES_FLAT if use_flats else NOTE_NAMES_SHARP
+    tonic_name = names[best_tonic]
+    confidence = round(min(1.0, max(0.0, (best_score - second_score) / total_dur + 0.5)), 3) if total_dur else 0.0
+
+    return {
+        "key": f"{tonic_name} {best_mode}",
+        "tonic": tonic_name,
+        "mode": best_mode,
+        "confidence": confidence,
+        "use_flats": use_flats,
+    }
+
+
+def estimate_capo(chords: list[dict], *, max_fret: int = 7) -> dict:
+    """Find capo fret (0..max_fret) maximizing open guitar chords after transposing down."""
+    parsed_durations: list[tuple[int, bool, float]] = []
+    for seg in chords:
+        parsed = parse_chord_label(seg["chord"])
+        if parsed is None:
+            continue
+        dur = max(0.0, float(seg["end"]) - float(seg["start"]))
+        if dur > 0:
+            parsed_durations.append((parsed[0], _is_minor_quality(parsed[1]), dur))
+
+    if not parsed_durations:
+        return {"capo": 0, "open_chord_ratio": 0.0, "scores": {}}
+
+    total_dur = sum(d for _, _, d in parsed_durations)
+    scores: dict[int, float] = {}
+    best_capo = 0
+    best_score = -1.0
+
+    for capo in range(max_fret + 1):
+        open_dur = sum(
+            dur
+            for pc, is_min, dur in parsed_durations
+            if ((pc - capo) % 12, is_min) in OPEN_GUITAR_CHORDS
+        )
+        ratio = open_dur / total_dur if total_dur else 0.0
+        # Slight preference for lower fret on near-ties (e.g. capo 0 vs capo 5).
+        adjusted = ratio - capo * 0.005
+        scores[capo] = round(ratio, 3)
+        if adjusted > best_score:
+            best_score = adjusted
+            best_capo = capo
+
+    return {
+        "capo": best_capo,
+        "open_chord_ratio": scores[best_capo],
+        "scores": scores,
+    }
+
+
+def _fill_missing_word_times(segments: list[dict], *, max_word_gap: float = 0.6) -> list[dict]:
+    """Normalize words, fill rare missing timestamps, and split segments at singing pauses.
+
+    WhisperX occasionally groups an entire verse (15-20s) into one segment; splitting
+    at pauses keeps chord-sheet lines readable and keeps mid-verse instrumental chords
+    in exact chronological order.
+    """
+    normalized: list[dict] = []
+    for seg in segments:
+        seg_start = float(seg.get("start", 0.0))
+        seg_end = max(seg_start, float(seg.get("end", seg_start)))
+        words = [dict(w) for w in seg.get("words", []) if str(w.get("word", "")).strip()]
+
+        # Interpolate rare unaligned tokens (e.g. punctuation/numbers) from neighbors.
+        for i, w in enumerate(words):
+            if "start" not in w or "end" not in w:
+                prev_end = float(words[i - 1]["end"]) if i > 0 and "end" in words[i - 1] else seg_start
+                next_start = seg_end
+                for j in range(i + 1, len(words)):
+                    if "start" in words[j]:
+                        next_start = float(words[j]["start"])
+                        break
+                w.setdefault("start", round(prev_end, 4))
+                w.setdefault("end", round(max(prev_end, next_start), 4))
+
+        if not words:
+            continue
+
+        # Split into phrase lines at pauses >= max_word_gap.
+        group: list[dict] = [words[0]]
+        for w in words[1:]:
+            gap = float(w["start"]) - float(group[-1]["end"])
+            if gap >= max_word_gap:
+                normalized.append(_make_lyric_line(group))
+                group = [w]
+            else:
+                group.append(w)
+        if group:
+            normalized.append(_make_lyric_line(group))
+
+    return normalized
+
+
+def _make_lyric_line(words: list[dict]) -> dict:
+    return {
+        "type": "lyric",
+        "start": round(float(words[0]["start"]), 4),
+        "end": round(float(words[-1]["end"]), 4),
+        "text": " ".join(w["word"] for w in words),
+        "words": words,
+    }
+
+
+def anchor_chords_to_lyrics(
+    chords: list[dict],
+    lyric_segments: list[dict],
+    *,
+    snap_window: float = 0.3,
+    use_flats: bool = False,
+    skip_no_chord: bool = True,
+) -> tuple[list[dict], list[dict]]:
+    """Attach each beat-snapped chord change to its containing or nearest following word.
+
+    Chords falling outside lyric lines become instrumental chord-only lines.
+    """
+    lines = _fill_missing_word_times(lyric_segments)
+    chord_list: list[dict] = []
+    for raw_idx, seg in enumerate(chords):
+        label = str(seg["chord"])
+        if skip_no_chord and label == "N":
+            continue
+        chord_list.append(
+            {
+                "id": len(chord_list),
+                "start": round(float(seg["start"]), 4),
+                "end": round(float(seg["end"]), 4),
+                "chord": label,
+                "display": format_chord(label, use_flats=use_flats),
+                "source_index": raw_idx,
+            }
+        )
+
+    # Flat index of all words with timestamps for O(N+M) anchoring.
+    all_words: list[tuple[int, int, float, float]] = []
+    for li, line in enumerate(lines):
+        for wi, word in enumerate(line["words"]):
+            all_words.append((li, wi, float(word["start"]), float(word["end"])))
+
+    instrumental_events: list[dict] = []
+    w_cursor = 0
+
+    for c in chord_list:
+        c_start = c["start"]
+        while w_cursor < len(all_words) and all_words[w_cursor][3] < c_start:
+            w_cursor += 1
+
+        target: tuple[int, int] | None = None
+        if w_cursor < len(all_words):
+            li, wi, w_start, w_end = all_words[w_cursor]
+            if w_start <= c_start <= w_end:
+                target = (li, wi)
+            elif 0.0 <= w_start - c_start <= snap_window:
+                target = (li, wi)
+
+        if target is not None:
+            li, wi = target
+            lines[li]["words"][wi].setdefault("chord_ids", []).append(c["id"])
+            lines[li]["words"][wi]["chord_id"] = c["id"]
+        else:
+            instrumental_events.append(c)
+
+    # Group adjacent instrumental chord events into chord-only lines between lyric lines.
+    timeline: list[dict] = []
+    inst_cursor = 0
+    for line in lines:
+        bucket: list[dict] = []
+        while inst_cursor < len(instrumental_events) and instrumental_events[inst_cursor]["start"] < line["start"]:
+            bucket.append(instrumental_events[inst_cursor])
+            inst_cursor += 1
+        if bucket:
+            timeline.append(_make_instrumental_line(bucket))
+        timeline.append(line)
+
+    if inst_cursor < len(instrumental_events):
+        timeline.append(_make_instrumental_line(instrumental_events[inst_cursor:]))
+
+    return chord_list, timeline
+
+
+def _make_instrumental_line(events: list[dict]) -> dict:
+    return {
+        "type": "instrumental",
+        "start": events[0]["start"],
+        "end": events[-1]["end"],
+        "chords": [
+            {"chord_id": e["id"], "start": e["start"], "end": e["end"], "chord": e["chord"], "display": e["display"]}
+            for e in events
+        ],
+        "words": [],
+    }
+
+
+def merge_song_data(
+    *,
+    beats_data: dict,
+    chords_data: dict,
+    lyrics_data: dict,
+    snap_window: float = 0.3,
+    title: str | None = None,
+) -> dict:
+    """Combine beats, beat-snapped chords, and aligned lyrics into one song JSON object."""
+    raw_snapped = chords_data.get("chords", [])
+    key_info = estimate_key(raw_snapped)
+    capo_info = estimate_capo(raw_snapped)
+    use_flats = bool(key_info.get("use_flats", False))
+
+    chords, lines = anchor_chords_to_lyrics(
+        raw_snapped,
+        lyrics_data.get("segments", []),
+        snap_window=snap_window,
+        use_flats=use_flats,
+    )
+
+    return {
+        "title": title or Path(beats_data.get("audio_path", "song")).stem,
+        "bpm": beats_data.get("bpm"),
+        "key": key_info["key"],
+        "key_confidence": key_info["confidence"],
+        "capo": capo_info["capo"],
+        "capo_open_chord_ratio": capo_info["open_chord_ratio"],
+        "language": lyrics_data.get("language"),
+        "beats": beats_data.get("beats", []),
+        "downbeats": beats_data.get("downbeats", []),
+        "chords": chords,
+        "lines": lines,
+    }
+
+
+def format_chord_sheet(song: dict, *, apply_capo: bool = False) -> str:
+    """Render song.json as a classic Ultimate Guitar terminal chord sheet."""
+    capo = int(song.get("capo") or 0)
+    transpose = -capo if apply_capo and capo > 0 else 0
+    chord_by_id = {c["id"]: c for c in song.get("chords", [])}
+
+    def _label(chord_entry: dict) -> str:
+        if transpose == 0:
+            return chord_entry["display"]
+        return format_chord(chord_entry["chord"], transpose=transpose, use_flats=False)
+
+    out: list[str] = [
+        f"Title: {song.get('title', 'Unknown')}",
+        f"Key: {song.get('key', 'Unknown')}  |  BPM: {song.get('bpm', '?')}  |  "
+        f"Suggested Capo: {capo} ({round((song.get('capo_open_chord_ratio') or 0) * 100)}% open)",
+    ]
+    if apply_capo and capo > 0:
+        out.append(f"(Showing chord shapes transposed for Capo {capo})")
+    out.append("")
+
+    for line in song.get("lines", []):
+        if line["type"] == "instrumental":
+            labels = "  ".join(_label(c) for c in line.get("chords", []))
+            out.append(f"[{_fmt_time(line['start'])}]  [Instrumental] {labels}")
+            out.append("")
+            continue
+
+        chord_chars: list[str] = []
+        lyric_parts: list[str] = []
+        col = 0
+        for w in line.get("words", []):
+            text = w["word"]
+            cids = w.get("chord_ids") or ([w["chord_id"]] if "chord_id" in w else [])
+            if cids:
+                label = " ".join(_label(chord_by_id[cid]) for cid in cids if cid in chord_by_id)
+                if len(chord_chars) < col:
+                    chord_chars.extend(" " * (col - len(chord_chars)))
+                elif chord_chars and chord_chars[-1] != " ":
+                    chord_chars.append(" ")
+                # Advance lyric spacing if two chords sit very close together.
+                pad = max(0, len(chord_chars) - col)
+                if pad:
+                    lyric_parts.append(" " * pad)
+                    col += pad
+                chord_chars.extend(label)
+            lyric_parts.append(text + " ")
+            col += len(text) + 1
+
+        chord_line = "".join(chord_chars).rstrip()
+        lyric_line = "".join(lyric_parts).rstrip()
+        prefix = f"[{_fmt_time(line['start'])}]  "
+        if chord_line:
+            out.append(f"{' ' * len(prefix)}{chord_line}")
+        out.append(f"{prefix}{lyric_line}")
+        out.append("")
+
+    return "\n".join(out).rstrip() + "\n"
+
+
+def _fmt_time(seconds: float) -> str:
+    mins = int(seconds) // 60
+    secs = seconds - mins * 60
+    return f"{mins:02d}:{secs:04.1f}"
+
+
+def save_merged_song(
+    *,
+    beats_path: Path | str,
+    chords_path: Path | str,
+    lyrics_path: Path | str,
+    output_path: Path | str,
+    snap_window: float = 0.3,
+    title: str | None = None,
+) -> dict:
+    """Load intermediate JSON files, merge them, and write song.json."""
+    beats_data = json.loads(Path(beats_path).expanduser().resolve().read_text())
+    chords_data = json.loads(Path(chords_path).expanduser().resolve().read_text())
+    lyrics_data = json.loads(Path(lyrics_path).expanduser().resolve().read_text())
+
+    song = merge_song_data(
+        beats_data=beats_data,
+        chords_data=chords_data,
+        lyrics_data=lyrics_data,
+        snap_window=snap_window,
+        title=title,
+    )
+    out = Path(output_path).expanduser().resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(song, indent=2) + "\n")
+    return song
