@@ -5,8 +5,9 @@ CLI-first song analysis prototype (audio separation now; chord recognition, key 
 ## Setup
 
 - Python 3.12 managed with `uv`
-- Dependencies installed via `uv sync` (`audio-separator[gpu]`, `librosa<1.0` for `audioread` compatibility, `nvidia-curand` for ONNX Runtime CUDA)
-- Local model stored at `models/UVR-MDX-NET-Inst_HQ_3.onnx` (gitignored)
+- Dependencies installed via `uv sync` (`audio-separator[gpu]`, `beat-this`, `lv-chordia`, `librosa<1.0` for `audioread` compatibility, `nvidia-curand` for ONNX Runtime CUDA)
+- WhisperX lives in an isolated `.venv-whisperx` (gitignored) so its pinned PyTorch 2.8 / CUDA 12 / CPU `onnxruntime` deps don't conflict with the main CUDA 13 environment
+- Local models stored in `models/` (`UVR-MDX-NET-Inst_HQ_3.onnx`, `beat_this-final0.ckpt`, gitignored)
 
 ## Usage
 
@@ -16,7 +17,22 @@ Separate a song into instrumental and vocal stems:
 uv run vamp separate path/to/song.mp3
 ```
 
-Common options:
+Run the full analysis pipeline (beats → chords → lyrics → merged `song.json` + terminal chord sheet):
+
+```bash
+uv run vamp analyze outputs/song_Instrumental.wav outputs/song_Vocals.wav -o outputs/song.json --capo
+```
+
+Or run each stage individually:
+
+```bash
+uv run vamp beats outputs/song_Instrumental.wav -o outputs/beats.json
+uv run vamp chords outputs/song_Instrumental.wav --beats outputs/beats.json -o outputs/chords.json
+uv run vamp lyrics outputs/song_Vocals.wav -o outputs/lyrics.json --model small --compute-type int8
+uv run vamp merge --beats outputs/beats.json --chords outputs/chords.json --lyrics outputs/lyrics.json -o outputs/song.json --print-sheet
+```
+
+Common separation options:
 
 ```bash
 uv run vamp separate path/to/song.mp3 -o outputs/ -f flac

@@ -8,15 +8,11 @@ import sys
 from pathlib import Path
 
 from vamp import __version__
-from vamp.beats import DEFAULT_CHECKPOINT as DEFAULT_BEAT_CHECKPOINT
-from vamp.beats import save_beats
-from vamp.chords import save_chords
-from vamp.separator import (
-    DEFAULT_MODEL,
-    DEFAULT_MODEL_DIR,
-    DEFAULT_OUTPUT_DIR,
-    separate_audio,
-)
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_MODEL = "UVR-MDX-NET-Inst_HQ_3.onnx"
+DEFAULT_MODEL_DIR = PROJECT_ROOT / "models"
+DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "outputs"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -110,8 +106,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     beats.add_argument(
         "--checkpoint",
-        default=DEFAULT_BEAT_CHECKPOINT,
-        help="Beat This! checkpoint name or local path.",
+        default=None,
+        help="Beat This! checkpoint name or local path (default: local final0.ckpt if present).",
     )
     beats.add_argument(
         "--device",
@@ -154,6 +150,112 @@ def build_parser() -> argparse.ArgumentParser:
         help="Torch device (default: auto-detect cuda/cpu).",
     )
 
+    lyrics = subparsers.add_parser(
+        "lyrics",
+        help="Transcribe and word-align vocals using WhisperX (runs in isolated subprocess).",
+    )
+    lyrics.add_argument("input", type=Path, help="Path to the isolated vocals audio file.")
+    lyrics.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        default=None,
+        help="Output JSON path (default: outputs/<stem>_lyrics.json).",
+    )
+    lyrics.add_argument(
+        "--model",
+        default="small",
+        help="WhisperX ASR model name (default: small).",
+    )
+    lyrics.add_argument(
+        "--compute-type",
+        default="int8",
+        choices=("int8", "float16", "int8_float16", "float32"),
+        help="CTranslate2 compute type (default: int8 for 4 GB VRAM safety).",
+    )
+    lyrics.add_argument(
+        "--batch-size",
+        type=int,
+        default=4,
+        help="Transcription batch size (default: 4).",
+    )
+    lyrics.add_argument(
+        "--device",
+        default=None,
+        help="Device override: cuda or cpu (default: auto).",
+    )
+
+    merge = subparsers.add_parser(
+        "merge",
+        help="Merge beats, chords, and lyrics JSON into song.json and print a chord sheet.",
+    )
+    merge.add_argument("--beats", type=Path, required=True, help="Path to beats JSON.")
+    merge.add_argument("--chords", type=Path, required=True, help="Path to chords JSON.")
+    merge.add_argument("--lyrics", type=Path, required=True, help="Path to lyrics JSON.")
+    merge.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        default=DEFAULT_OUTPUT_DIR / "song.json",
+        help=f"Output merged JSON path (default: {DEFAULT_OUTPUT_DIR / 'song.json'}).",
+    )
+    merge.add_argument(
+        "--title",
+        default=None,
+        help="Optional song title override.",
+    )
+    merge.add_argument(
+        "--snap-window",
+        type=float,
+        default=0.3,
+        help="Max seconds to snap a chord forward onto the next word (default: 0.3).",
+    )
+    merge.add_argument(
+        "--print-sheet",
+        action="store_true",
+        help="Print the Ultimate Guitar-style chord sheet to stdout.",
+    )
+    merge.add_argument(
+        "--capo",
+        action="store_true",
+        help="When printing the chord sheet, transpose shapes for the suggested capo.",
+    )
+
+    analyze = subparsers.add_parser(
+        "analyze",
+        help="Run beats -> chords -> lyrics -> merge from instrumental and vocals stems.",
+    )
+    analyze.add_argument("instrumental", type=Path, help="Path to instrumental stem.")
+    analyze.add_argument("vocals", type=Path, help="Path to vocals stem.")
+    analyze.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        default=DEFAULT_OUTPUT_DIR / "song.json",
+        help=f"Output merged JSON path (default: {DEFAULT_OUTPUT_DIR / 'song.json'}).",
+    )
+    analyze.add_argument(
+        "--title",
+        default=None,
+        help="Optional song title override.",
+    )
+    analyze.add_argument(
+        "--whisper-model",
+        default="small",
+        help="WhisperX ASR model name (default: small).",
+    )
+    analyze.add_argument(
+        "--compute-type",
+        default="int8",
+        choices=("int8", "float16", "int8_float16", "float32"),
+        help="WhisperX compute type (default: int8).",
+    )
+    analyze.add_argument(
+        "--capo",
+        action="store_true",
+        help="Print the chord sheet transposed for the suggested capo.",
+    )
+
     return parser
 
 
@@ -162,6 +264,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "separate":
+        from vamp.separator import separate_audio
+
         log_level = logging.DEBUG if args.verbose else logging.INFO
         try:
             stems = separate_audio(
@@ -187,12 +291,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "beats":
+        from vamp.beats import DEFAULT_CHECKPOINT as DEFAULT_BEAT_CHECKPOINT
+        from vamp.beats import save_beats
+
         output = args.output or (DEFAULT_OUTPUT_DIR / f"{args.input.stem}_beats.json")
         try:
             data = save_beats(
                 args.input,
                 output,
-                checkpoint_path=args.checkpoint,
+                checkpoint_path=args.checkpoint or DEFAULT_BEAT_CHECKPOINT,
                 device=args.device,
                 dbn=args.dbn,
             )
@@ -207,6 +314,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "chords":
+        from vamp.chords import save_chords
+
         output = args.output or (DEFAULT_OUTPUT_DIR / f"{args.input.stem}_chords.json")
         try:
             data = save_chords(
@@ -225,6 +334,108 @@ def main(argv: list[str] | None = None) -> int:
             f"Saved {len(data['chords'])} {snapped_label} chord segments "
             f"({len(data['raw_chords'])} raw) -> {output.expanduser().resolve()}"
         )
+        return 0
+
+    if args.command == "lyrics":
+        from vamp.lyrics import save_lyrics
+
+        output = args.output or (DEFAULT_OUTPUT_DIR / f"{args.input.stem}_lyrics.json")
+        try:
+            data = save_lyrics(
+                args.input,
+                output,
+                model_name=args.model,
+                compute_type=args.compute_type,
+                batch_size=args.batch_size,
+                device=args.device,
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+
+        word_count = sum(len(seg.get("words", [])) for seg in data.get("segments", []))
+        print(
+            f"Saved {len(data.get('segments', []))} segments ({word_count} words, "
+            f"lang={data.get('language')}) -> {output.expanduser().resolve()}"
+        )
+        return 0
+
+    if args.command == "merge":
+        from vamp.merge import format_chord_sheet, save_merged_song
+
+        try:
+            song = save_merged_song(
+                beats_path=args.beats,
+                chords_path=args.chords,
+                lyrics_path=args.lyrics,
+                output_path=args.output,
+                snap_window=args.snap_window,
+                title=args.title,
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+
+        print(
+            f"Saved {args.output.expanduser().resolve()} "
+            f"(key={song['key']}, capo={song['capo']}, bpm={song['bpm']}, "
+            f"chords={len(song['chords'])}, lines={len(song['lines'])})"
+        )
+        if args.print_sheet:
+            print()
+            print(format_chord_sheet(song, apply_capo=args.capo))
+        return 0
+
+    if args.command == "analyze":
+        import subprocess
+
+        from vamp.merge import format_chord_sheet, save_merged_song
+
+        out = args.output.expanduser().resolve()
+        work_dir = out.parent
+        work_dir.mkdir(parents=True, exist_ok=True)
+        stem = out.stem
+        beats_json = work_dir / f"{stem}_beats.json"
+        chords_json = work_dir / f"{stem}_chords.json"
+        lyrics_json = work_dir / f"{stem}_lyrics.json"
+
+        # Run each heavy ML stage as its own subprocess so Linux reclaims
+        # 100% of RAM and CUDA context between stages on 8 GB RAM systems.
+        stages = [
+            [
+                sys.executable, "-m", "vamp.cli", "beats",
+                str(args.instrumental), "-o", str(beats_json),
+            ],
+            [
+                sys.executable, "-m", "vamp.cli", "chords",
+                str(args.instrumental), "--beats", str(beats_json), "-o", str(chords_json),
+            ],
+            [
+                sys.executable, "-m", "vamp.cli", "lyrics",
+                str(args.vocals), "-o", str(lyrics_json),
+                "--model", args.whisper_model,
+                "--compute-type", args.compute_type,
+            ],
+        ]
+        for cmd in stages:
+            res = subprocess.run(cmd, check=False)
+            if res.returncode != 0:
+                return res.returncode
+
+        try:
+            song = save_merged_song(
+                beats_path=beats_json,
+                chords_path=chords_json,
+                lyrics_path=lyrics_json,
+                output_path=out,
+                title=args.title,
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+
+        print()
+        print(format_chord_sheet(song, apply_capo=args.capo))
         return 0
 
     parser.error(f"Unknown command: {args.command}")
