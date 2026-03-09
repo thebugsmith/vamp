@@ -184,6 +184,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Device override: cuda or cpu (default: auto).",
     )
+    lyrics.add_argument(
+        "--language",
+        default=None,
+        help="Force language code (e.g. 'hi', 'en') instead of auto-detect.",
+    )
 
     merge = subparsers.add_parser(
         "merge",
@@ -220,6 +225,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="When printing the chord sheet, transpose shapes for the suggested capo.",
     )
+    merge.add_argument(
+        "--no-romanize",
+        action="store_true",
+        help="Keep native Devanagari script instead of Romanizing Hindi lyrics.",
+    )
 
     analyze = subparsers.add_parser(
         "analyze",
@@ -254,6 +264,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--capo",
         action="store_true",
         help="Print the chord sheet transposed for the suggested capo.",
+    )
+    analyze.add_argument(
+        "--language",
+        default=None,
+        help="Force WhisperX language code (e.g. 'hi', 'en').",
+    )
+    analyze.add_argument(
+        "--no-romanize",
+        action="store_true",
+        help="Keep native Devanagari script instead of Romanizing Hindi lyrics.",
     )
 
     return parser
@@ -348,6 +368,7 @@ def main(argv: list[str] | None = None) -> int:
                 compute_type=args.compute_type,
                 batch_size=args.batch_size,
                 device=args.device,
+                language=args.language,
             )
         except Exception as exc:  # noqa: BLE001
             print(f"Error: {exc}", file=sys.stderr)
@@ -371,6 +392,7 @@ def main(argv: list[str] | None = None) -> int:
                 output_path=args.output,
                 snap_window=args.snap_window,
                 title=args.title,
+                romanize=not args.no_romanize,
             )
         except Exception as exc:  # noqa: BLE001
             print(f"Error: {exc}", file=sys.stderr)
@@ -401,6 +423,14 @@ def main(argv: list[str] | None = None) -> int:
 
         # Run each heavy ML stage as its own subprocess so Linux reclaims
         # 100% of RAM and CUDA context between stages on 8 GB RAM systems.
+        lyrics_cmd = [
+            sys.executable, "-m", "vamp.cli", "lyrics",
+            str(args.vocals), "-o", str(lyrics_json),
+            "--model", args.whisper_model,
+            "--compute-type", args.compute_type,
+        ]
+        if args.language:
+            lyrics_cmd.extend(["--language", args.language])
         stages = [
             [
                 sys.executable, "-m", "vamp.cli", "beats",
@@ -410,12 +440,7 @@ def main(argv: list[str] | None = None) -> int:
                 sys.executable, "-m", "vamp.cli", "chords",
                 str(args.instrumental), "--beats", str(beats_json), "-o", str(chords_json),
             ],
-            [
-                sys.executable, "-m", "vamp.cli", "lyrics",
-                str(args.vocals), "-o", str(lyrics_json),
-                "--model", args.whisper_model,
-                "--compute-type", args.compute_type,
-            ],
+            lyrics_cmd,
         ]
         for cmd in stages:
             res = subprocess.run(cmd, check=False)
@@ -429,6 +454,7 @@ def main(argv: list[str] | None = None) -> int:
                 lyrics_path=lyrics_json,
                 output_path=out,
                 title=args.title,
+                romanize=not args.no_romanize,
             )
         except Exception as exc:  # noqa: BLE001
             print(f"Error: {exc}", file=sys.stderr)

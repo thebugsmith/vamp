@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from vamp.romanize import contains_devanagari, romanize_text
+
 NOTE_NAMES_SHARP = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 NOTE_NAMES_FLAT = ("C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B")
 FLAT_KEY_INDICES = {1, 3, 5, 8, 10}  # Db, Eb, F, Ab, Bb
@@ -234,7 +236,12 @@ def estimate_capo(chords: list[dict], *, max_fret: int = 7) -> dict:
     }
 
 
-def _fill_missing_word_times(segments: list[dict], *, max_word_gap: float = 0.6) -> list[dict]:
+def _fill_missing_word_times(
+    segments: list[dict],
+    *,
+    max_word_gap: float = 0.6,
+    romanize: bool = True,
+) -> list[dict]:
     """Normalize words, fill rare missing timestamps, and split segments at singing pauses.
 
     WhisperX occasionally groups an entire verse (15-20s) into one segment; splitting
@@ -258,6 +265,10 @@ def _fill_missing_word_times(segments: list[dict], *, max_word_gap: float = 0.6)
                         break
                 w.setdefault("start", round(prev_end, 4))
                 w.setdefault("end", round(max(prev_end, next_start), 4))
+            if romanize and contains_devanagari(str(w["word"])):
+                native = str(w["word"])
+                w["word_native"] = native
+                w["word"] = romanize_text(native)
 
         if not words:
             continue
@@ -278,13 +289,16 @@ def _fill_missing_word_times(segments: list[dict], *, max_word_gap: float = 0.6)
 
 
 def _make_lyric_line(words: list[dict]) -> dict:
-    return {
+    line: dict = {
         "type": "lyric",
         "start": round(float(words[0]["start"]), 4),
         "end": round(float(words[-1]["end"]), 4),
         "text": " ".join(w["word"] for w in words),
         "words": words,
     }
+    if any("word_native" in w for w in words):
+        line["text_native"] = " ".join(w.get("word_native", w["word"]) for w in words)
+    return line
 
 
 def anchor_chords_to_lyrics(
@@ -294,12 +308,13 @@ def anchor_chords_to_lyrics(
     snap_window: float = 0.3,
     use_flats: bool = False,
     skip_no_chord: bool = True,
+    romanize: bool = True,
 ) -> tuple[list[dict], list[dict]]:
     """Attach each beat-snapped chord change to its containing or nearest following word.
 
     Chords falling outside lyric lines become instrumental chord-only lines.
     """
-    lines = _fill_missing_word_times(lyric_segments)
+    lines = _fill_missing_word_times(lyric_segments, romanize=romanize)
     chord_list: list[dict] = []
     for raw_idx, seg in enumerate(chords):
         label = str(seg["chord"])
@@ -383,6 +398,7 @@ def merge_song_data(
     lyrics_data: dict,
     snap_window: float = 0.3,
     title: str | None = None,
+    romanize: bool = True,
 ) -> dict:
     """Combine beats, beat-snapped chords, and aligned lyrics into one song JSON object."""
     raw_snapped = chords_data.get("chords", [])
@@ -395,6 +411,7 @@ def merge_song_data(
         lyrics_data.get("segments", []),
         snap_window=snap_window,
         use_flats=use_flats,
+        romanize=romanize,
     )
 
     return {
@@ -485,6 +502,7 @@ def save_merged_song(
     output_path: Path | str,
     snap_window: float = 0.3,
     title: str | None = None,
+    romanize: bool = True,
 ) -> dict:
     """Load intermediate JSON files, merge them, and write song.json."""
     beats_data = json.loads(Path(beats_path).expanduser().resolve().read_text())
@@ -497,6 +515,7 @@ def save_merged_song(
         lyrics_data=lyrics_data,
         snap_window=snap_window,
         title=title,
+        romanize=romanize,
     )
     out = Path(output_path).expanduser().resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
