@@ -18,7 +18,24 @@ DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "outputs"
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vamp",
-        description="Song analysis CLI: audio separation, and upcoming chord/key/lyrics tools.",
+        description="Song analysis CLI: audio separation, beats, chords, word-level lyrics, key/capo detection, and chord sheets.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "examples:\n"
+            "  vamp separate song.mp3 -o outputs/ -f wav\n"
+            "  vamp analyze outputs/inst.wav outputs/vocals.wav -o outputs/song.json --language hi --capo\n"
+            "  vamp merge --beats b.json --chords c.json --lyrics l.json --print-sheet --capo\n\n"
+            "common flags (see `vamp <command> --help` for all options):\n"
+            "  separate  -o DIR, -m MODEL, --model-dir DIR, -f FORMAT, --single-stem, --segment-size,\n"
+            "            --overlap, --batch-size, --denoise, --use-soundfile/--no-use-soundfile, -v\n"
+            "  beats     -o JSON, --checkpoint, --device, --dbn\n"
+            "  chords    -o JSON, --beats JSON, --chord-dict, --device\n"
+            "  lyrics    -o JSON, --model, --compute-type, --batch-size, --device, --language\n"
+            "  merge     --beats JSON, --chords JSON, --lyrics JSON, -o JSON, --title,\n"
+            "            --snap-window, --print-sheet, --capo, --no-romanize\n"
+            "  analyze   -o JSON, --title, --whisper-model, --compute-type, --capo,\n"
+            "            --language, --no-romanize"
+        ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
 
@@ -84,6 +101,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--denoise",
         action="store_true",
         help="Enable MDX denoising pass.",
+    )
+    sep.add_argument(
+        "--use-soundfile",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Force soundfile or pydub export (default: soundfile for WAV, pydub otherwise).",
     )
     sep.add_argument(
         "-v",
@@ -299,6 +322,7 @@ def main(argv: list[str] | None = None) -> int:
                 overlap=args.overlap,
                 batch_size=args.batch_size,
                 denoise=args.denoise,
+                use_soundfile=args.use_soundfile,
                 log_level=log_level,
             )
         except Exception as exc:  # noqa: BLE001
