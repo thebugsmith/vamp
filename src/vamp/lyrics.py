@@ -27,18 +27,22 @@ from pathlib import Path
 import torch
 import whisperx
 
-vocals_path, out_path, model_name, compute_type, batch_size_s, device_arg = sys.argv[1:7]
+vocals_path, out_path, model_name, compute_type, batch_size_s, device_arg, lang_arg = sys.argv[1:8]
 batch_size = int(batch_size_s)
 device = device_arg if device_arg != "auto" else ("cuda" if torch.cuda.is_available() else "cpu")
+forced_lang = None if lang_arg == "auto" else lang_arg
 
 # Ensure CUDA 12 wheels installed inside .venv-whisperx don't rely on global LD_LIBRARY_PATH.
 audio = whisperx.load_audio(vocals_path)
 
 # 1. Transcribe singing into segments.
-asr = whisperx.load_model(model_name, device, compute_type=compute_type)
+asr = whisperx.load_model(model_name, device, compute_type=compute_type, language=forced_lang)
 try:
-    result = asr.transcribe(audio, batch_size=batch_size)
-    lang = result["language"]
+    transcribe_kwargs = {"batch_size": batch_size}
+    if forced_lang:
+        transcribe_kwargs["language"] = forced_lang
+    result = asr.transcribe(audio, **transcribe_kwargs)
+    lang = forced_lang or result["language"]
     segments = result["segments"]
 finally:
     del asr
@@ -110,6 +114,7 @@ def save_lyrics(
     compute_type: str = "int8",
     batch_size: int = 4,
     device: str | None = None,
+    language: str | None = None,
 ) -> dict:
     """Run WhisperX in a subprocess and save word-aligned segments to JSON."""
     vocals = Path(vocals_path).expanduser().resolve()
@@ -121,6 +126,7 @@ def save_lyrics(
 
     python_bin = _resolve_whisperx_python()
     device_arg = device or "auto"
+    lang_arg = language or "auto"
 
     with tempfile.NamedTemporaryFile("w", suffix="_whisperx.py", delete=False) as tf:
         tf.write(_WORKER_SCRIPT)
@@ -137,6 +143,7 @@ def save_lyrics(
                 compute_type,
                 str(batch_size),
                 device_arg,
+                lang_arg,
             ],
             check=False,
         )
