@@ -31,10 +31,10 @@ def build_parser() -> argparse.ArgumentParser:
             "  beats     -o JSON, --checkpoint, --device, --dbn\n"
             "  chords    -o JSON, --beats JSON, --chord-dict, --device\n"
             "  lyrics    -o JSON, --model, --compute-type, --batch-size, --device, --language\n"
-            "  merge     --beats JSON, --chords JSON, --lyrics JSON, -o JSON, --title,\n"
-            "            --snap-window, --print-sheet, --capo, --no-romanize\n"
+            "  merge     --beats JSON, --chords JSON, --lyrics JSON, --lyrics-file TXT, -o JSON,\n"
+            "            --title, --snap-window, --print-sheet, --capo, --no-romanize\n"
             "  analyze   -o JSON, --title, --whisper-model, --compute-type, --capo,\n"
-            "            --language, --no-romanize"
+            "            --language, --lyrics-file TXT, --no-romanize"
         ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -249,6 +249,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="When printing the chord sheet, transpose shapes for the suggested capo.",
     )
     merge.add_argument(
+        "--lyrics-file",
+        type=Path,
+        default=None,
+        help="Optional clean lyrics .txt file to align onto WhisperX timestamps.",
+    )
+    merge.add_argument(
         "--no-romanize",
         action="store_true",
         help="Keep native Devanagari script instead of Romanizing Hindi lyrics.",
@@ -292,6 +298,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--language",
         default=None,
         help="Force WhisperX language code (e.g. 'hi', 'en').",
+    )
+    analyze.add_argument(
+        "--lyrics-file",
+        type=Path,
+        default=None,
+        help="Optional clean lyrics .txt file to align onto WhisperX timestamps.",
     )
     analyze.add_argument(
         "--no-romanize",
@@ -417,6 +429,7 @@ def main(argv: list[str] | None = None) -> int:
                 snap_window=args.snap_window,
                 title=args.title,
                 romanize=not args.no_romanize,
+                lyrics_file=args.lyrics_file,
             )
         except Exception as exc:  # noqa: BLE001
             print(f"Error: {exc}", file=sys.stderr)
@@ -479,6 +492,7 @@ def main(argv: list[str] | None = None) -> int:
                 output_path=out,
                 title=args.title,
                 romanize=not args.no_romanize,
+                lyrics_file=args.lyrics_file,
             )
         except Exception as exc:  # noqa: BLE001
             print(f"Error: {exc}", file=sys.stderr)

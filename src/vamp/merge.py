@@ -241,17 +241,20 @@ def _fill_missing_word_times(
     *,
     max_word_gap: float = 0.6,
     romanize: bool = True,
+    split_on_gaps: bool = True,
 ) -> list[dict]:
-    """Normalize words, fill rare missing timestamps, and split segments at singing pauses.
+    """Normalize words, fill rare missing timestamps, and optionally split at pauses.
 
     WhisperX occasionally groups an entire verse (15-20s) into one segment; splitting
     at pauses keeps chord-sheet lines readable and keeps mid-verse instrumental chords
-    in exact chronological order.
+    in exact chronological order. When user-provided lyrics lines are already aligned,
+    pass split_on_gaps=False to preserve the user's exact line breaks and sections.
     """
     normalized: list[dict] = []
     for seg in segments:
         seg_start = float(seg.get("start", 0.0))
         seg_end = max(seg_start, float(seg.get("end", seg_start)))
+        section = seg.get("section")
         words = [dict(w) for w in seg.get("words", []) if str(w.get("word", "")).strip()]
 
         # Interpolate rare unaligned tokens (e.g. punctuation/numbers) from neighbors.
@@ -273,22 +276,26 @@ def _fill_missing_word_times(
         if not words:
             continue
 
+        if not split_on_gaps:
+            normalized.append(_make_lyric_line(words, section=section))
+            continue
+
         # Split into phrase lines at pauses >= max_word_gap.
         group: list[dict] = [words[0]]
         for w in words[1:]:
             gap = float(w["start"]) - float(group[-1]["end"])
             if gap >= max_word_gap:
-                normalized.append(_make_lyric_line(group))
+                normalized.append(_make_lyric_line(group, section=section))
                 group = [w]
             else:
                 group.append(w)
         if group:
-            normalized.append(_make_lyric_line(group))
+            normalized.append(_make_lyric_line(group, section=section))
 
     return normalized
 
 
-def _make_lyric_line(words: list[dict]) -> dict:
+def _make_lyric_line(words: list[dict], *, section: str | None = None) -> dict:
     line: dict = {
         "type": "lyric",
         "start": round(float(words[0]["start"]), 4),
@@ -296,6 +303,8 @@ def _make_lyric_line(words: list[dict]) -> dict:
         "text": " ".join(w["word"] for w in words),
         "words": words,
     }
+    if section:
+        line["section"] = section
     if any("word_native" in w for w in words):
         line["text_native"] = " ".join(w.get("word_native", w["word"]) for w in words)
     return line
@@ -309,12 +318,17 @@ def anchor_chords_to_lyrics(
     use_flats: bool = False,
     skip_no_chord: bool = True,
     romanize: bool = True,
+    split_on_gaps: bool = True,
 ) -> tuple[list[dict], list[dict]]:
     """Attach each beat-snapped chord change to its containing or nearest following word.
 
     Chords falling outside lyric lines become instrumental chord-only lines.
     """
-    lines = _fill_missing_word_times(lyric_segments, romanize=romanize)
+    lines = _fill_missing_word_times(
+        lyric_segments,
+        romanize=romanize,
+        split_on_gaps=split_on_gaps,
+    )
     chord_list: list[dict] = []
     for raw_idx, seg in enumerate(chords):
         label = str(seg["chord"])
@@ -399,6 +413,7 @@ def merge_song_data(
     snap_window: float = 0.3,
     title: str | None = None,
     romanize: bool = True,
+    lyrics_file: Path | str | None = None,
 ) -> dict:
     """Combine beats, beat-snapped chords, and aligned lyrics into one song JSON object."""
     raw_snapped = chords_data.get("chords", [])
@@ -406,12 +421,26 @@ def merge_song_data(
     capo_info = estimate_capo(raw_snapped)
     use_flats = bool(key_info.get("use_flats", False))
 
+    segments = lyrics_data.get("segments", [])
+    lyrics_source = "whisperx"
+    split_on_gaps = True
+
+    if lyrics_file is not None:
+        from vamp.align_lyrics import align_lyrics_to_whisper, parse_lyrics_file
+
+        parsed_lines = parse_lyrics_file(lyrics_file)
+        if parsed_lines:
+            segments = align_lyrics_to_whisper(parsed_lines, segments)
+            lyrics_source = str(Path(lyrics_file).expanduser().resolve())
+            split_on_gaps = False
+
     chords, lines = anchor_chords_to_lyrics(
         raw_snapped,
-        lyrics_data.get("segments", []),
+        segments,
         snap_window=snap_window,
         use_flats=use_flats,
         romanize=romanize,
+        split_on_gaps=split_on_gaps,
     )
 
     return {
@@ -422,6 +451,7 @@ def merge_song_data(
         "capo": capo_info["capo"],
         "capo_open_chord_ratio": capo_info["open_chord_ratio"],
         "language": lyrics_data.get("language"),
+        "lyrics_source": lyrics_source,
         "beats": beats_data.get("beats", []),
         "downbeats": beats_data.get("downbeats", []),
         "chords": chords,
@@ -449,12 +479,18 @@ def format_chord_sheet(song: dict, *, apply_capo: bool = False) -> str:
         out.append(f"(Showing chord shapes transposed for Capo {capo})")
     out.append("")
 
+    last_section: str | None = None
     for line in song.get("lines", []):
         if line["type"] == "instrumental":
             labels = "  ".join(_label(c) for c in line.get("chords", []))
             out.append(f"[{_fmt_time(line['start'])}]  [Instrumental] {labels}")
             out.append("")
             continue
+
+        section = line.get("section")
+        if section and section != last_section:
+            out.append(f"--- {section} ---")
+            last_section = section
 
         chord_chars: list[str] = []
         lyric_parts: list[str] = []
@@ -503,6 +539,7 @@ def save_merged_song(
     snap_window: float = 0.3,
     title: str | None = None,
     romanize: bool = True,
+    lyrics_file: Path | str | None = None,
 ) -> dict:
     """Load intermediate JSON files, merge them, and write song.json."""
     beats_data = json.loads(Path(beats_path).expanduser().resolve().read_text())
@@ -516,6 +553,7 @@ def save_merged_song(
         snap_window=snap_window,
         title=title,
         romanize=romanize,
+        lyrics_file=lyrics_file,
     )
     out = Path(output_path).expanduser().resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
