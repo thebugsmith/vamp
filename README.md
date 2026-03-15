@@ -32,6 +32,12 @@ uv run vamp lyrics outputs/song_Vocals.wav -o outputs/lyrics.json --model small 
 uv run vamp merge --beats outputs/beats.json --chords outputs/chords.json --lyrics outputs/lyrics.json -o outputs/song.json --print-sheet
 ```
 
+Open the synced browser viewer (aligned chords + lyrics, real-time word/chord highlighting, capo toggle, click-to-seek):
+
+```bash
+uv run vamp view outputs/song.json samples/song.webm
+```
+
 Common separation options:
 
 ```bash

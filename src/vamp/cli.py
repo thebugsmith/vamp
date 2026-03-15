@@ -24,7 +24,8 @@ def build_parser() -> argparse.ArgumentParser:
             "examples:\n"
             "  vamp separate song.mp3 -o outputs/ -f wav\n"
             "  vamp analyze outputs/inst.wav outputs/vocals.wav -o outputs/song.json --language hi --capo\n"
-            "  vamp merge --beats b.json --chords c.json --lyrics l.json --print-sheet --capo\n\n"
+            "  vamp merge --beats b.json --chords c.json --lyrics l.json --print-sheet --capo\n"
+            "  vamp view outputs/song.json samples/song.webm\n\n"
             "common flags (see `vamp <command> --help` for all options):\n"
             "  separate  -o DIR, -m MODEL, --model-dir DIR, -f FORMAT, --single-stem, --segment-size,\n"
             "            --overlap, --batch-size, --denoise, --use-soundfile/--no-use-soundfile, -v\n"
@@ -34,7 +35,8 @@ def build_parser() -> argparse.ArgumentParser:
             "  merge     --beats JSON, --chords JSON, --lyrics JSON, --lyrics-file TXT, -o JSON,\n"
             "            --title, --snap-window, --print-sheet, --capo, --no-romanize\n"
             "  analyze   -o JSON, --title, --whisper-model, --compute-type, --capo,\n"
-            "            --language, --lyrics-file TXT, --no-romanize"
+            "            --language, --lyrics-file TXT, --no-romanize\n"
+            "  view      SONG_JSON [AUDIO_FILE], --port, --host, --no-open"
         ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -311,6 +313,35 @@ def build_parser() -> argparse.ArgumentParser:
         help="Keep native Devanagari script instead of Romanizing Hindi lyrics.",
     )
 
+    view = subparsers.add_parser(
+        "view",
+        help="Open the local browser chord & lyric viewer synced to audio playback.",
+    )
+    view.add_argument("song", type=Path, help="Path to the merged song.json file.")
+    view.add_argument(
+        "audio",
+        type=Path,
+        nargs="?",
+        default=None,
+        help="Optional path to the song audio file for synced playback.",
+    )
+    view.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Bind address (default: 127.0.0.1).",
+    )
+    view.add_argument(
+        "--port",
+        type=int,
+        default=8765,
+        help="Port to serve on (default: 8765).",
+    )
+    view.add_argument(
+        "--no-open",
+        action="store_true",
+        help="Do not automatically open the browser tab.",
+    )
+
     return parser
 
 
@@ -500,6 +531,22 @@ def main(argv: list[str] | None = None) -> int:
 
         print()
         print(format_chord_sheet(song, apply_capo=args.capo))
+        return 0
+
+    if args.command == "view":
+        from vamp.viewer import serve_viewer
+
+        try:
+            serve_viewer(
+                args.song,
+                args.audio,
+                host=args.host,
+                port=args.port,
+                open_browser=not args.no_open,
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
         return 0
 
     parser.error(f"Unknown command: {args.command}")
