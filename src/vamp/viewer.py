@@ -37,8 +37,10 @@ def _make_handler(song_path: Path, audio_path: Path | None) -> type[BaseHTTPRequ
     html_path = WEB_DIR / "index.html"
 
     class VampViewerHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
         def log_message(self, format: str, *args) -> None:  # noqa: A002
-            # Keep terminal output quiet unless debugging.
+            # Keep terminal output quiet for normal requests.
             pass
 
         def do_HEAD(self) -> None:  # noqa: N802
@@ -78,6 +80,7 @@ def _make_handler(song_path: Path, audio_path: Path | None) -> type[BaseHTTPRequ
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
             self.end_headers()
             if not head_only:
                 self.wfile.write(data)
@@ -106,6 +109,8 @@ def _make_handler(song_path: Path, audio_path: Path | None) -> type[BaseHTTPRequ
                     if start >= size or start > end:
                         self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
                         self.send_header("Content-Range", f"bytes */{size}")
+                        self.send_header("Content-Length", "0")
+                        self.send_header("Connection", "close")
                         self.end_headers()
                         return
                     status = HTTPStatus.PARTIAL_CONTENT
@@ -115,6 +120,8 @@ def _make_handler(song_path: Path, audio_path: Path | None) -> type[BaseHTTPRequ
             self.send_header("Content-Type", mime)
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Length", str(content_length))
+            self.send_header("Content-Disposition", "inline")
+            self.send_header("Connection", "close")
             if status == HTTPStatus.PARTIAL_CONTENT:
                 self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
             self.end_headers()

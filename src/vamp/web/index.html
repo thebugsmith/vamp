@@ -471,6 +471,21 @@
       color: var(--text);
     }
 
+    .status-banner {
+      display: none;
+      margin-top: 8px;
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 0.8rem;
+      color: #ffd8a0;
+      background: rgba(240, 168, 75, 0.12);
+      border: 1px solid rgba(240, 168, 75, 0.35);
+    }
+
+    .status-banner.visible {
+      display: block;
+    }
+
     @media (max-width: 780px) {
       .hud {
         grid-template-columns: 1fr;
@@ -528,6 +543,7 @@
           </div>
         </div>
       </div>
+      <div class="status-banner" id="status-banner"></div>
     </div>
   </header>
 
@@ -604,9 +620,20 @@
       offsetVal: document.getElementById("offset-val"),
       fontMinus: document.getElementById("font-minus"),
       fontPlus: document.getElementById("font-plus"),
+      statusBanner: document.getElementById("status-banner"),
       sheet: document.getElementById("sheet"),
       audio: document.getElementById("audio"),
     };
+
+    function showStatus(msg) {
+      if (!msg) {
+        els.statusBanner.textContent = "";
+        els.statusBanner.classList.remove("visible");
+      } else {
+        els.statusBanner.textContent = msg;
+        els.statusBanner.classList.add("visible");
+      }
+    }
 
     let song = null;
     let chordById = new Map();
@@ -651,7 +678,8 @@
 
     function seekTo(sec) {
       if (!song || !song.has_audio) return;
-      const target = Math.max(0, Math.min(els.audio.duration || Infinity, sec - syncOffset));
+      const maxDur = isFinite(els.audio.duration) ? els.audio.duration : Infinity;
+      const target = Math.max(0, Math.min(maxDur, sec - syncOffset));
       els.audio.currentTime = target;
       updateFrame();
     }
@@ -865,17 +893,38 @@
     }
 
     function togglePlay() {
-      if (!song || !song.has_audio) return;
-      if (els.audio.paused) els.audio.play();
-      else els.audio.pause();
+      if (!song || !song.has_audio) {
+        showStatus("No audio file loaded. Run: vamp view <song.json> <audio_file>");
+        return;
+      }
+      if (els.audio.paused) {
+        const p = els.audio.play();
+        if (p && typeof p.catch === "function") {
+          p.catch((err) => {
+            showStatus(`Playback failed: ${err.message || err}`);
+          });
+        }
+      } else {
+        els.audio.pause();
+      }
     }
 
     // Wire UI controls
     els.playBtn.addEventListener("click", togglePlay);
-    els.audio.addEventListener("play", () => { els.playBtn.textContent = "❚❚"; startLoop(); });
+    els.audio.addEventListener("play", () => { showStatus(""); els.playBtn.textContent = "❚❚"; startLoop(); });
     els.audio.addEventListener("pause", () => { els.playBtn.textContent = "▶"; updateFrame(); });
     els.audio.addEventListener("ended", () => { els.playBtn.textContent = "▶"; updateFrame(); });
-    els.audio.addEventListener("loadedmetadata", updateFrame);
+    els.audio.addEventListener("loadedmetadata", () => { showStatus(""); updateFrame(); });
+    els.audio.addEventListener("error", () => {
+      const code = els.audio.error ? els.audio.error.code : 0;
+      const reasons = {
+        1: "Playback aborted.",
+        2: "Network error while loading audio.",
+        3: "Audio decode failed (try converting to WAV/MP3).",
+        4: "Audio format or source not supported by this browser.",
+      };
+      showStatus(`Audio error (${code}): ${reasons[code] || "Could not load /api/audio."}`);
+    });
     els.scrubber.addEventListener("input", () => {
       els.audio.currentTime = Number(els.scrubber.value);
       updateFrame();
@@ -928,7 +977,10 @@
 
       if (song.has_audio) {
         els.audio.src = "/api/audio";
+        els.audio.load();
         els.playBtn.disabled = false;
+      } else {
+        showStatus("No audio file attached. Run: vamp view <song.json> <audio_file>");
       }
 
       renderSheet();
