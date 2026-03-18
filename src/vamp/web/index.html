@@ -410,6 +410,21 @@
       margin: 0 -3px;
     }
 
+    .token.edge-chord {
+      opacity: 0.92;
+      padding-right: 4px;
+    }
+
+    .token.edge-chord .chord-tag {
+      font-style: italic;
+      opacity: 0.82;
+    }
+
+    .token.edge-chord .word {
+      visibility: hidden;
+      min-width: 0.4ch;
+    }
+
     /* Instrumental chord pills */
     .inst-chords {
       display: flex;
@@ -731,6 +746,31 @@
           const wordsWrap = document.createElement("div");
           wordsWrap.className = "words";
 
+          const addEdgeChord = (c) => {
+            const tok = document.createElement("span");
+            tok.className = "token edge-chord";
+            tok.title = "Chord slightly before/after lyrics (click to seek)";
+            tok.addEventListener("click", () => seekTo(c.start));
+
+            const tag = document.createElement("span");
+            tag.className = "chord-tag";
+            tag.textContent = getChordDisplay(chordById.get(c.chord_id) || c);
+            tok.appendChild(tag);
+
+            const spacer = document.createElement("span");
+            spacer.className = "word";
+            spacer.textContent = "·";
+            tok.appendChild(spacer);
+
+            if (!chordTagEls.has(c.chord_id)) chordTagEls.set(c.chord_id, []);
+            chordTagEls.get(c.chord_id).push(tag);
+            wordsWrap.appendChild(tok);
+          };
+
+          for (const c of line.leading_chords || []) {
+            addEdgeChord(c);
+          }
+
           for (const w of line.words || []) {
             const tok = document.createElement("span");
             tok.className = "token";
@@ -759,11 +799,17 @@
             wordsWrap.appendChild(tok);
             tokenEls.push({ el: tok, start: w.start, end: w.end, lineIdx: lineEls.length });
           }
+
+          for (const c of line.trailing_chords || []) {
+            addEdgeChord(c);
+          }
           row.appendChild(wordsWrap);
         }
 
         els.sheet.appendChild(row);
-        lineEls.push({ el: row, start: line.start, end: line.end });
+        const leadStart = (line.leading_chords || []).length ? line.leading_chords[0].start : line.start;
+        const trailEnd = (line.trailing_chords || []).length ? line.trailing_chords[line.trailing_chords.length - 1].end : line.end;
+        lineEls.push({ el: row, start: Math.min(line.start, leadStart), end: Math.max(line.end, trailEnd) });
       }
     }
 

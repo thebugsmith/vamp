@@ -315,14 +315,21 @@ def anchor_chords_to_lyrics(
     lyric_segments: list[dict],
     *,
     snap_window: float = 0.3,
+    edge_window: float = 2.0,
     use_flats: bool = False,
     skip_no_chord: bool = True,
     romanize: bool = True,
     split_on_gaps: bool = True,
 ) -> tuple[list[dict], list[dict]]:
-    """Attach each beat-snapped chord change to its containing or nearest following word.
+    """Attach each beat-snapped chord change to its containing or nearest word/line.
 
-    Chords falling outside lyric lines become instrumental chord-only lines.
+    - Chords inside a word (or within `snap_window` before it) attach to that word.
+    - Chords falling in a gap strictly inside a lyric line attach to the nearest
+      word in that line so they never split the line with an Instrumental block.
+    - Chords within `edge_window` right before a line's start or right after its
+      end (not part of a longer multi-bar break) attach as `leading_chords` or
+      `trailing_chords` on that lyric line.
+    - Only chords inside genuine instrumental sections become chord-only lines.
     """
     lines = _fill_missing_word_times(
         lyric_segments,
@@ -351,7 +358,7 @@ def anchor_chords_to_lyrics(
         for wi, word in enumerate(line["words"]):
             all_words.append((li, wi, float(word["start"]), float(word["end"])))
 
-    instrumental_events: list[dict] = []
+    unplaced: list[dict] = []
     w_cursor = 0
 
     for c in chord_list:
@@ -367,29 +374,84 @@ def anchor_chords_to_lyrics(
             elif 0.0 <= w_start - c_start <= snap_window:
                 target = (li, wi)
 
+        # If the chord falls in a gap strictly inside a lyric line's span,
+        # anchor it to the next word in that same line (never eject it mid-line).
+        if target is None:
+            for li, line in enumerate(lines):
+                if line["start"] <= c_start <= line["end"] and line["words"]:
+                    chosen_wi = len(line["words"]) - 1
+                    for wi, w in enumerate(line["words"]):
+                        if float(w["end"]) >= c_start:
+                            chosen_wi = wi
+                            break
+                    target = (li, chosen_wi)
+                    break
+
         if target is not None:
             li, wi = target
             lines[li]["words"][wi].setdefault("chord_ids", []).append(c["id"])
             lines[li]["words"][wi]["chord_id"] = c["id"]
         else:
-            instrumental_events.append(c)
+            unplaced.append(c)
 
-    # Group adjacent instrumental chord events into chord-only lines between lyric lines.
-    timeline: list[dict] = []
-    inst_cursor = 0
-    for line in lines:
+    # Group unplaced chords by the gap between lyric lines they occupy.
+    # Small gaps (<= 2 chords within edge_window of a line) attach directly onto
+    # the adjacent line as leading_chords / trailing_chords instead of spawning
+    # noisy 1-chord [Instrumental] lines.
+    instrumental_buckets: dict[int, list[dict]] = {}
+    u_cursor = 0
+    for li, line in enumerate(lines):
         bucket: list[dict] = []
-        while inst_cursor < len(instrumental_events) and instrumental_events[inst_cursor]["start"] < line["start"]:
-            bucket.append(instrumental_events[inst_cursor])
-            inst_cursor += 1
+        while u_cursor < len(unplaced) and unplaced[u_cursor]["start"] < line["start"]:
+            bucket.append(unplaced[u_cursor])
+            u_cursor += 1
         if bucket:
-            timeline.append(_make_instrumental_line(bucket))
+            prev_line = lines[li - 1] if li > 0 else None
+            gap_dur = (line["start"] - prev_line["end"]) if prev_line is not None else float("inf")
+            if prev_line is not None and len(bucket) <= 2 and gap_dur <= edge_window * 2.5:
+                for c in bucket:
+                    d_prev = c["start"] - prev_line["end"]
+                    d_next = line["start"] - c["start"]
+                    if d_next <= edge_window and (d_next <= d_prev or d_prev > edge_window):
+                        line.setdefault("leading_chords", []).append(_make_chord_ref(c))
+                    elif d_prev <= edge_window:
+                        prev_line.setdefault("trailing_chords", []).append(_make_chord_ref(c))
+                    else:
+                        instrumental_buckets.setdefault(li, []).append(c)
+            elif len(bucket) == 1 and (line["start"] - bucket[0]["start"]) <= edge_window:
+                # Single pickup chord right before the very first lyric line.
+                line.setdefault("leading_chords", []).append(_make_chord_ref(bucket[0]))
+            else:
+                instrumental_buckets[li] = bucket
+
+    tail_bucket = unplaced[u_cursor:]
+    if tail_bucket and lines:
+        last_line = lines[-1]
+        if len(tail_bucket) <= 2 and (tail_bucket[-1]["start"] - last_line["end"]) <= edge_window:
+            for c in tail_bucket:
+                last_line.setdefault("trailing_chords", []).append(_make_chord_ref(c))
+            tail_bucket = []
+
+    timeline: list[dict] = []
+    for li, line in enumerate(lines):
+        if li in instrumental_buckets:
+            timeline.append(_make_instrumental_line(instrumental_buckets[li]))
         timeline.append(line)
 
-    if inst_cursor < len(instrumental_events):
-        timeline.append(_make_instrumental_line(instrumental_events[inst_cursor:]))
+    if tail_bucket:
+        timeline.append(_make_instrumental_line(tail_bucket))
 
     return chord_list, timeline
+
+
+def _make_chord_ref(event: dict) -> dict:
+    return {
+        "chord_id": event["id"],
+        "start": event["start"],
+        "end": event["end"],
+        "chord": event["chord"],
+        "display": event["display"],
+    }
 
 
 def _make_instrumental_line(events: list[dict]) -> dict:
@@ -397,10 +459,7 @@ def _make_instrumental_line(events: list[dict]) -> dict:
         "type": "instrumental",
         "start": events[0]["start"],
         "end": events[-1]["end"],
-        "chords": [
-            {"chord_id": e["id"], "start": e["start"], "end": e["end"], "chord": e["chord"], "display": e["display"]}
-            for e in events
-        ],
+        "chords": [_make_chord_ref(e) for e in events],
         "words": [],
     }
 
@@ -495,6 +554,16 @@ def format_chord_sheet(song: dict, *, apply_capo: bool = False) -> str:
         chord_chars: list[str] = []
         lyric_parts: list[str] = []
         col = 0
+
+        # Render leading chords slightly before the first lyric word.
+        leading = line.get("leading_chords", [])
+        if leading:
+            lead_label = " ".join(_label(chord_by_id.get(c["chord_id"], c)) for c in leading)
+            chord_chars.extend(lead_label)
+            pad = len(lead_label) + 1
+            lyric_parts.append(" " * pad)
+            col = pad
+
         for w in line.get("words", []):
             text = w["word"]
             cids = w.get("chord_ids") or ([w["chord_id"]] if "chord_id" in w else [])
@@ -512,6 +581,16 @@ def format_chord_sheet(song: dict, *, apply_capo: bool = False) -> str:
                 chord_chars.extend(label)
             lyric_parts.append(text + " ")
             col += len(text) + 1
+
+        # Render trailing chords slightly after the last lyric word.
+        trailing = line.get("trailing_chords", [])
+        if trailing:
+            trail_label = " ".join(_label(chord_by_id.get(c["chord_id"], c)) for c in trailing)
+            if len(chord_chars) < col:
+                chord_chars.extend(" " * (col - len(chord_chars)))
+            elif chord_chars and chord_chars[-1] != " ":
+                chord_chars.append(" ")
+            chord_chars.extend(trail_label)
 
         chord_line = "".join(chord_chars).rstrip()
         lyric_line = "".join(lyric_parts).rstrip()
