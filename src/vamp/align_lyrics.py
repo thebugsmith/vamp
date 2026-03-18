@@ -176,6 +176,102 @@ def _strip_adlibs_for_match(words: list[str]) -> list[bool]:
     return mask
 
 
+def _find_contiguous_blocks(
+    blocks: list[difflib.Match],
+    *,
+    w_char_word: list[int],
+    whisper_words: list[dict],
+    max_time_jump: float = 3.5,
+) -> list[difflib.Match]:
+    """Keep the earliest contiguous cluster of matching blocks.
+
+    Prevents a repeated chorus word (e.g. 'tum mile' appearing again 10s later)
+    from stretching one lyric line across an entire hallucinated WhisperX loop.
+    """
+    useful = [b for b in blocks if b.size >= 2]
+    if not useful:
+        return []
+
+    kept = [useful[0]]
+    prev_end_t = whisper_words[w_char_word[useful[0].b + useful[0].size - 1]]["end"]
+    prev_u_end = useful[0].a + useful[0].size
+
+    for b in useful[1:]:
+        b_start_t = whisper_words[w_char_word[b.b]]["start"]
+        b_u_gap = b.a - prev_u_end
+        if b_start_t - prev_end_t > max_time_jump and b_u_gap >= 0:
+            # Stop before jumping across a repeated line or silence gap.
+            break
+        kept.append(b)
+        prev_end_t = max(prev_end_t, whisper_words[w_char_word[b.b + b.size - 1]]["end"])
+        prev_u_end = b.a + b.size
+
+    return kept
+
+
+def _match_line_local(
+    line_words: list[dict],
+    whisper_words: list[dict],
+    *,
+    w_start_idx: int,
+    w_end_time: float,
+    min_match_chars: int = 2,
+) -> list[tuple[float, float] | None] | None:
+    """Re-align a single line against a tight forward WhisperX word window."""
+    u_stream, u_spans = _build_char_stream([w["key"] for w in line_words])
+    if not u_stream:
+        return None
+    u_char_word: list[int] = []
+    for ui, (s, e) in enumerate(u_spans):
+        u_char_word.extend([ui] * (e - s))
+
+    window = [w for w in whisper_words[w_start_idx:] if w["start"] <= w_end_time]
+    if not window:
+        return None
+
+    w_stream, w_spans = _build_char_stream([w["key"] for w in window])
+    w_char_word: list[int] = []
+    for wi, (s, e) in enumerate(w_spans):
+        w_char_word.extend([wi] * (e - s))
+
+    matcher = difflib.SequenceMatcher(None, u_stream, w_stream, autojunk=False)
+    raw_blocks = [b for b in matcher.get_matching_blocks() if b.size >= min_match_chars]
+    clustered = _find_contiguous_blocks(
+        raw_blocks,
+        w_char_word=w_char_word,
+        whisper_words=window,
+        max_time_jump=2.5,
+    )
+    cov = sum(b.size for b in clustered) / max(1, len(u_stream))
+    if cov < 0.35 or not clustered:
+        return None
+
+    hits: list[list[tuple[float, float]]] = [[] for _ in line_words]
+    for block in clustered:
+        for offset in range(block.size):
+            ui = u_char_word[block.a + offset]
+            w_char_idx = block.b + offset
+            wi = w_char_word[w_char_idx]
+            ww = window[wi]
+            w_s, w_e = w_spans[wi]
+            w_len = max(1, w_e - w_s)
+            frac_s = (w_char_idx - w_s) / w_len
+            frac_e = (w_char_idx + 1 - w_s) / w_len
+            t0 = ww["start"] + (ww["end"] - ww["start"]) * frac_s
+            t1 = ww["start"] + (ww["end"] - ww["start"]) * frac_e
+            hits[ui].append((t0, t1))
+
+    out: list[tuple[float, float] | None] = [None] * len(line_words)
+    last_t0 = 0.0
+    for ui, h in enumerate(hits):
+        if h:
+            t0 = max(last_t0, min(t[0] for t in h))
+            t1 = max(t0 + 0.05, max(t[1] for t in h))
+            out[ui] = (t0, t1)
+            last_t0 = t0
+    return out
+
+
 def align_lyrics_to_whisper(
     parsed_lines: list[dict],
     whisper_segments: list[dict],
@@ -184,19 +280,20 @@ def align_lyrics_to_whisper(
 ) -> list[dict]:
     """Align clean user lyric lines onto WhisperX word timestamps.
 
-    Uses character-level phonetic sequence matching across the whole song so
-    split/merged words (e.g. 'Qaabil-e-taareef' vs 'kaabhi le taariph') and
-    noisy Hindi ASR tokens still anchor cleanly without losing timestamps.
+    Pass 1 uses global character-level phonetic matching to lock the full song's
+    structure (verses, pre-choruses, choruses, outro). Pass 2 tightens any line
+    whose match stretched across a repeated/hallucinated WhisperX chorus loop,
+    then re-anchors the following line against the earliest matching phrase.
     """
     whisper_words = _flatten_whisper_words(whisper_segments)
-    if not parsed_lines:
-        return whisper_segments
-    if not whisper_words:
+    if not parsed_lines or not whisper_words:
         return whisper_segments
 
-    # Build flat user word list, skipping parenthesized ad-libs in matching stream.
+    # Build flat user word list (skipping parenthesized ad-libs in matching stream).
     user_words: list[dict] = []
+    line_word_ranges: list[tuple[int, int]] = []
     for li, line in enumerate(parsed_lines):
+        start_u = len(user_words)
         adlib_mask = _strip_adlibs_for_match(line["words"])
         for wi, token in enumerate(line["words"]):
             user_words.append(
@@ -207,33 +304,28 @@ def align_lyrics_to_whisper(
                     "key": "" if adlib_mask[wi] else _phonetic_key(token),
                 }
             )
+        line_word_ranges.append((start_u, len(user_words)))
 
     u_stream, u_spans = _build_char_stream([w["key"] for w in user_words])
     w_stream, w_spans = _build_char_stream([w["key"] for w in whisper_words])
 
-    # Map each whisper character index to its (word_start, word_end) time.
     w_char_word: list[int] = []
     for wi, (s, e) in enumerate(w_spans):
         w_char_word.extend([wi] * (e - s))
-
-    # Map each user character index to its user word index.
     u_char_word: list[int] = []
     for ui, (s, e) in enumerate(u_spans):
         u_char_word.extend([ui] * (e - s))
 
+    # Pass 1: Global phonetic alignment.
     matcher = difflib.SequenceMatcher(None, u_stream, w_stream, autojunk=False)
-    blocks = matcher.get_matching_blocks()
-
-    # Collect per-user-word matched Whisper word time spans.
     matched_times: list[list[tuple[float, float]]] = [[] for _ in user_words]
-    for block in blocks:
+    for block in matcher.get_matching_blocks():
         if block.size < min_match_chars:
             continue
         for offset in range(block.size):
             ui = u_char_word[block.a + offset]
             wi = w_char_word[block.b + offset]
             ww = whisper_words[wi]
-            # Pro-rate timing inside a Whisper word when multiple user words share it.
             w_s, w_e = w_spans[wi]
             w_len = max(1, w_e - w_s)
             frac_s = (block.b + offset - w_s) / w_len
@@ -251,6 +343,48 @@ def align_lyrics_to_whisper(
             t1 = max(t0 + 0.05, max(t[1] for t in hits))
             word_times[ui] = (t0, t1)
             last_t0 = t0
+
+    # Pass 2: Tighten any line stretched across a repeated WhisperX chorus loop,
+    # and pull subsequent lines that got pushed behind that loop back to their
+    # earliest matching WhisperX occurrence.
+    repair_next_after: float | None = None
+    for u_start, u_end in line_word_ranges:
+        line_slice = user_words[u_start:u_end]
+        max_reasonable = max(7.0, len(line_slice) * 0.9)
+        line_hits = [word_times[i] for i in range(u_start, u_end) if word_times[i] is not None]
+        if not line_hits:
+            continue
+        cur_start = line_hits[0][0]
+        cur_end = line_hits[-1][1]
+
+        needs_tighten = (cur_end - cur_start) > max_reasonable
+        pushed_late = repair_next_after is not None and (cur_start - repair_next_after) > 4.0
+
+        if not needs_tighten and not pushed_late:
+            repair_next_after = None
+            continue
+
+        search_from_t = repair_next_after if pushed_late and repair_next_after is not None else cur_start - 0.1
+        w_start_idx = next(
+            (idx for idx, w in enumerate(whisper_words) if w["end"] >= search_from_t),
+            len(whisper_words),
+        )
+        local_times = _match_line_local(
+            line_slice,
+            whisper_words,
+            w_start_idx=w_start_idx,
+            w_end_time=search_from_t + max_reasonable,
+        )
+        if local_times is not None:
+            for offset, lt in enumerate(local_times):
+                word_times[u_start + offset] = lt
+                if lt is not None:
+                    matched_times[u_start + offset] = [lt]
+            new_ends = [lt[1] for lt in local_times if lt is not None]
+            if new_ends:
+                repair_next_after = max(new_ends)
+                continue
+        repair_next_after = None
 
     # Interpolate unanchored words linearly between nearest anchored neighbors.
     global_start = whisper_words[0]["start"]
