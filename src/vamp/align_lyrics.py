@@ -316,9 +316,11 @@ def align_lyrics_to_whisper(
     for ui, (s, e) in enumerate(u_spans):
         u_char_word.extend([ui] * (e - s))
 
-    # Pass 1: Global phonetic alignment.
+    # Pass 1: Global phonetic alignment (track full Whisper word bounds when sole owner).
+    whisper_to_users: dict[int, set[int]] = {}
     matcher = difflib.SequenceMatcher(None, u_stream, w_stream, autojunk=False)
     matched_times: list[list[tuple[float, float]]] = [[] for _ in user_words]
+    matched_whisper_idxs: list[set[int]] = [set() for _ in user_words]
     for block in matcher.get_matching_blocks():
         if block.size < min_match_chars:
             continue
@@ -333,6 +335,18 @@ def align_lyrics_to_whisper(
             t0 = ww["start"] + (ww["end"] - ww["start"]) * frac_s
             t1 = ww["start"] + (ww["end"] - ww["start"]) * frac_e
             matched_times[ui].append((t0, t1))
+            matched_whisper_idxs[ui].add(wi)
+            whisper_to_users.setdefault(wi, set()).add(ui)
+
+    # If a user word is the ONLY word matched inside a WhisperX word (e.g.
+    # 'shabnami,' matched to 'शवलूँई' [114.33-114.97]), use the full WhisperX
+    # word span instead of truncating at the partial character match end.
+    for ui, wis in enumerate(matched_whisper_idxs):
+        if len(wis) == 1:
+            wi = next(iter(wis))
+            if len(whisper_to_users.get(wi, ())) == 1:
+                ww = whisper_words[wi]
+                matched_times[ui] = [(ww["start"], ww["end"])]
 
     # Compute raw timestamps for anchored words, enforcing monotonic non-decreasing starts.
     word_times: list[tuple[float, float] | None] = [None] * len(user_words)
@@ -409,15 +423,47 @@ def align_lyrics_to_whisper(
                 word_times[i] = (span_start + i * step, span_start + (i + 1) * step)
 
         # Interior gaps between consecutive anchors.
+        # Keep unanchored words bounded (<= 0.7s each) when a gap spans a real
+        # singing pause so an ad-lib like 'ha' never swallows the next line's chord.
         for a, b in zip(anchors, anchors[1:]):
             gap_count = b - a - 1
             if gap_count <= 0:
                 continue
             t_start = word_times[a][1]  # type: ignore[index]
             t_end = max(t_start + 0.05 * gap_count, word_times[b][0])  # type: ignore[index]
-            step = (t_end - t_start) / gap_count
-            for k in range(gap_count):
-                word_times[a + 1 + k] = (t_start + k * step, t_start + (k + 1) * step)
+            raw_step = (t_end - t_start) / gap_count
+            if raw_step > 0.7:
+                # Place unanchored words immediately after anchor `a` if they share
+                # anchor `a`'s line, or right before anchor `b` if they belong to `b`'s line.
+                a_line = user_words[a]["line_idx"]
+                b_line = user_words[b]["line_idx"]
+                step = 0.45
+                if a_line == b_line:
+                    for k in range(gap_count):
+                        word_times[a + 1 + k] = (t_start + k * step, t_start + (k + 1) * step)
+                else:
+                    # Split by line ownership so pauses stay between lines, not inside a word.
+                    tail_a = [k for k in range(gap_count) if user_words[a + 1 + k]["line_idx"] == a_line]
+                    head_b = [k for k in range(gap_count) if user_words[a + 1 + k]["line_idx"] == b_line]
+                    mid = [k for k in range(gap_count) if k not in tail_a and k not in head_b]
+                    for pos, k in enumerate(tail_a):
+                        word_times[a + 1 + k] = (t_start + pos * step, t_start + (pos + 1) * step)
+                    if head_b:
+                        b_span_start = max(t_start + len(tail_a) * step, t_end - len(head_b) * step)
+                        for pos, k in enumerate(head_b):
+                            word_times[a + 1 + k] = (
+                                b_span_start + pos * step,
+                                b_span_start + (pos + 1) * step,
+                            )
+                    if mid:
+                        m_start = t_start + len(tail_a) * step
+                        m_end = max(m_start + 0.05 * len(mid), t_end - len(head_b) * step)
+                        m_step = (m_end - m_start) / len(mid)
+                        for pos, k in enumerate(mid):
+                            word_times[a + 1 + k] = (m_start + pos * m_step, m_start + (pos + 1) * m_step)
+            else:
+                for k in range(gap_count):
+                    word_times[a + 1 + k] = (t_start + k * raw_step, t_start + (k + 1) * raw_step)
 
         # Trailing unanchored words after last anchor.
         last_a = anchors[-1]
