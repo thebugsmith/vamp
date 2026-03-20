@@ -370,6 +370,13 @@
       color: #fff;
     }
 
+    .chord-track {
+      position: relative;
+      display: block;
+      width: 100%;
+      height: 1.15em;
+    }
+
     .chord-tag {
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       font-size: 0.74em;
@@ -379,6 +386,13 @@
       min-height: 1.15em;
       white-space: nowrap;
       opacity: 0.92;
+    }
+
+    .chord-track .chord-tag {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      pointer-events: auto;
     }
 
     .chord-tag.empty {
@@ -678,17 +692,38 @@
         const chord = chordById.get(id);
         const text = getChordDisplay(chord);
         for (const el of nodes) {
-          if (el.dataset.multi) {
-            el.textContent = el.dataset.multi.split(",").map(cid => getChordDisplay(chordById.get(Number(cid)))).join(" ");
-          } else {
-            el.textContent = text;
-          }
+          el.textContent = text;
         }
       }
+      layoutWordChords();
       const capo = song.capo || 0;
       els.capoBtn.textContent = applyCapo && capo > 0 ? `Capo ${capo} ON` : (capo > 0 ? `Capo ${capo}` : "No Capo");
       els.capoBtn.classList.toggle("active", applyCapo && capo > 0);
       updateFrame();
+    }
+
+    function layoutWordChords() {
+      // Position mid-word chords proportionally and guard against horizontal overlap.
+      document.querySelectorAll(".chord-track").forEach((track) => {
+        const tags = Array.from(track.querySelectorAll(".chord-tag"));
+        if (!tags.length) return;
+        const wordEl = track.nextElementSibling;
+        const wordW = wordEl ? wordEl.getBoundingClientRect().width : 0;
+        let minLeftPx = -Infinity;
+        let maxRightPx = wordW;
+
+        for (const tag of tags) {
+          const frac = Number(tag.dataset.frac || 0);
+          let desiredPx = frac * wordW;
+          if (desiredPx < minLeftPx) desiredPx = minLeftPx;
+          tag.style.left = `${desiredPx.toFixed(1)}px`;
+          const tagW = tag.getBoundingClientRect().width;
+          minLeftPx = desiredPx + tagW + 6;
+          if (desiredPx + tagW > maxRightPx) maxRightPx = desiredPx + tagW;
+        }
+        // Only expand track/token width slightly if a chord extends past the word edge.
+        track.style.minWidth = `${Math.ceil(maxRightPx)}px`;
+      });
     }
 
     function seekTo(sec) {
@@ -774,26 +809,51 @@
           for (const w of line.words || []) {
             const tok = document.createElement("span");
             tok.className = "token";
-            tok.addEventListener("click", () => seekTo(w.start));
 
-            const cids = w.chord_ids || (w.chord_id !== undefined ? [w.chord_id] : []);
-            const tag = document.createElement("span");
-            tag.className = cids.length ? "chord-tag" : "chord-tag empty";
+            const rawCids = w.chord_ids || (w.chord_id !== undefined ? [w.chord_id] : []);
+            // Collapse consecutive identical chords on the same word (e.g. duplicate Eb).
+            const cids = [];
+            for (const id of rawCids) {
+              const ch = chordById.get(id);
+              const prev = cids.length ? chordById.get(cids[cids.length - 1]) : null;
+              if (ch && prev && ch.chord === prev.chord) continue;
+              cids.push(id);
+            }
+
             if (cids.length) {
-              tag.textContent = cids.map(id => getChordDisplay(chordById.get(id))).join(" ");
-              if (cids.length > 1) tag.dataset.multi = cids.join(",");
+              const track = document.createElement("span");
+              track.className = "chord-track";
+              const wDur = Math.max(0.05, Number(w.end) - Number(w.start));
               for (const id of cids) {
+                const ch = chordById.get(id);
+                const frac = ch
+                  ? Math.max(0, Math.min(0.95, (Number(ch.start) - Number(w.start)) / wDur))
+                  : 0;
+                const tag = document.createElement("span");
+                tag.className = "chord-tag";
+                tag.dataset.frac = frac.toFixed(4);
+                tag.textContent = getChordDisplay(ch);
+                tag.addEventListener("click", (e) => {
+                  if (!ch) return;
+                  e.stopPropagation();
+                  seekTo(ch.start);
+                });
+                track.appendChild(tag);
                 if (!chordTagEls.has(id)) chordTagEls.set(id, []);
                 chordTagEls.get(id).push(tag);
               }
+              tok.appendChild(track);
             } else {
+              const tag = document.createElement("span");
+              tag.className = "chord-tag empty";
               tag.textContent = ".";
+              tok.appendChild(tag);
             }
-            tok.appendChild(tag);
 
             const wordSpan = document.createElement("span");
             wordSpan.className = "word";
             wordSpan.textContent = w.word;
+            wordSpan.addEventListener("click", () => seekTo(w.start));
             tok.appendChild(wordSpan);
 
             wordsWrap.appendChild(tok);
@@ -993,7 +1053,9 @@
     function nudgeFont(delta) {
       fontSize = Math.max(0.95, Math.min(2.2, fontSize + delta));
       document.documentElement.style.setProperty("--lyric-size", `${fontSize.toFixed(2)}rem`);
+      layoutWordChords();
     }
+    window.addEventListener("resize", layoutWordChords);
     els.fontMinus.addEventListener("click", () => nudgeFont(-0.12));
     els.fontPlus.addEventListener("click", () => nudgeFont(0.12));
 

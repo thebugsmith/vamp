@@ -566,16 +566,32 @@ def format_chord_sheet(song: dict, *, apply_capo: bool = False) -> str:
 
         for w in line.get("words", []):
             text = w["word"]
-            cids = w.get("chord_ids") or ([w["chord_id"]] if "chord_id" in w else [])
-            if cids:
-                label = " ".join(_label(chord_by_id[cid]) for cid in cids if cid in chord_by_id)
-                if len(chord_chars) < col:
-                    chord_chars.extend(" " * (col - len(chord_chars)))
+            raw_cids = w.get("chord_ids") or ([w["chord_id"]] if "chord_id" in w else [])
+            w_start = float(w.get("start", 0.0))
+            w_end = float(w.get("end", w_start))
+            w_dur = max(0.05, w_end - w_start)
+
+            # Collapse consecutive identical chords on the same word.
+            dedup_cids: list[int] = []
+            for cid in raw_cids:
+                if cid not in chord_by_id:
+                    continue
+                if dedup_cids and chord_by_id[cid]["chord"] == chord_by_id[dedup_cids[-1]]["chord"]:
+                    continue
+                dedup_cids.append(cid)
+
+            for cid in dedup_cids:
+                ch = chord_by_id[cid]
+                label = _label(ch)
+                frac = max(0.0, min(0.95, (float(ch["start"]) - w_start) / w_dur))
+                target_col = col + round(frac * len(text))
+                if len(chord_chars) < target_col:
+                    chord_chars.extend(" " * (target_col - len(chord_chars)))
                 elif chord_chars and chord_chars[-1] != " ":
                     chord_chars.append(" ")
-                # Advance lyric spacing if two chords sit very close together.
-                pad = max(0, len(chord_chars) - col)
-                if pad:
+                # Advance lyric spacing only if a chord would collide past the word edge.
+                if len(chord_chars) > col + len(text) + 1:
+                    pad = len(chord_chars) - (col + len(text) + 1)
                     lyric_parts.append(" " * pad)
                     col += pad
                 chord_chars.extend(label)
