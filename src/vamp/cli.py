@@ -25,18 +25,20 @@ def build_parser() -> argparse.ArgumentParser:
             "  vamp separate song.mp3 -o outputs/ -f wav\n"
             "  vamp analyze outputs/inst.wav outputs/vocals.wav -o outputs/song.json --language hi --capo\n"
             "  vamp merge --beats b.json --chords c.json --lyrics l.json --print-sheet --capo\n"
+            "  vamp fetch-lyrics \"Elliot James Reay - I Think They Call This Love\"\n"
             "  vamp view outputs/song.json samples/song.webm\n\n"
             "common flags (see `vamp <command> --help` for all options):\n"
-            "  separate  -o DIR, -m MODEL, --model-dir DIR, -f FORMAT, --single-stem, --segment-size,\n"
-            "            --overlap, --batch-size, --denoise, --use-soundfile/--no-use-soundfile, -v\n"
-            "  beats     -o JSON, --checkpoint, --device, --dbn\n"
-            "  chords    -o JSON, --beats JSON, --chord-dict, --device\n"
-            "  lyrics    -o JSON, --model, --compute-type, --batch-size, --device, --language\n"
-            "  merge     --beats JSON, --chords JSON, --lyrics JSON, --lyrics-file TXT, -o JSON,\n"
-            "            --title, --snap-window, --print-sheet, --capo, --no-romanize\n"
-            "  analyze   -o JSON, --title, --whisper-model, --compute-type, --capo,\n"
-            "            --language, --lyrics-file TXT, --no-romanize\n"
-            "  view      SONG_JSON [AUDIO_FILE], --port, --host, --no-open"
+            "  separate      -o DIR, -m MODEL, --model-dir DIR, -f FORMAT, --single-stem, --segment-size,\n"
+            "                --overlap, --batch-size, --denoise, --use-soundfile/--no-use-soundfile, -v\n"
+            "  beats         -o JSON, --checkpoint, --device, --dbn\n"
+            "  chords        -o JSON, --beats JSON, --chord-dict, --device\n"
+            "  lyrics        -o JSON, --model, --compute-type, --batch-size, --device, --language\n"
+            "  fetch-lyrics  [QUERY], --track, --artist, --audio, -o TXT, --save-lrc, --overwrite\n"
+            "  merge         --beats JSON, --chords JSON, --lyrics JSON, --lyrics-file TXT, -o JSON,\n"
+            "                --title, --snap-window, --print-sheet, --capo, --no-romanize\n"
+            "  analyze       -o JSON, --title, --whisper-model, --compute-type, --capo,\n"
+            "                --language, --lyrics-file TXT, --auto-lyrics, --no-romanize\n"
+            "  view          SONG_JSON [AUDIO_FILE], --port, --host, --no-open"
         ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -215,6 +217,42 @@ def build_parser() -> argparse.ArgumentParser:
         help="Force language code (e.g. 'hi', 'en') instead of auto-detect.",
     )
 
+    fetch = subparsers.add_parser(
+        "fetch-lyrics",
+        help="Auto-fetch clean lyrics from LRCLIB into lyrics/<song>.txt.",
+    )
+    fetch.add_argument(
+        "query",
+        nargs="?",
+        default=None,
+        help="Song name or filename (e.g. 'Artist - Title').",
+    )
+    fetch.add_argument("--track", default=None, help="Track title override.")
+    fetch.add_argument("--artist", default=None, help="Artist name override.")
+    fetch.add_argument(
+        "--audio",
+        type=Path,
+        default=None,
+        help="Optional audio file (used for duration matching and fallback title).",
+    )
+    fetch.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        default=None,
+        help="Output .txt path (default: lyrics/<slug>.txt).",
+    )
+    fetch.add_argument(
+        "--save-lrc",
+        action="store_true",
+        help="Also save timestamped .lrc file when LRCLIB provides synced lyrics.",
+    )
+    fetch.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Re-fetch even if the output file already exists.",
+    )
+
     merge = subparsers.add_parser(
         "merge",
         help="Merge beats, chords, and lyrics JSON into song.json and print a chord sheet.",
@@ -306,6 +344,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="Optional clean lyrics .txt file to align onto WhisperX timestamps.",
+    )
+    analyze.add_argument(
+        "--auto-lyrics",
+        action="store_true",
+        help="Auto-fetch clean lyrics from LRCLIB when --lyrics-file is not provided.",
     )
     analyze.add_argument(
         "--no-romanize",
@@ -448,6 +491,34 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
+    if args.command == "fetch-lyrics":
+        from vamp.fetch_lyrics import fetch_lyrics
+
+        try:
+            res = fetch_lyrics(
+                args.query,
+                track=args.track,
+                artist=args.artist,
+                audio_path=args.audio,
+                output_path=args.output,
+                save_lrc=args.save_lrc,
+                overwrite=args.overwrite,
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+
+        if res is None:
+            print("No matching lyrics found on LRCLIB.", file=sys.stderr)
+            return 1
+
+        status = "cached" if res["cached"] else "fetched"
+        synced_note = " (synced LRC available)" if res["has_synced"] else ""
+        print(f"[{status}] {res['artist'] or '?'} - {res['track']}{synced_note} -> {res['path']}")
+        if res.get("lrc_path"):
+            print(f"Saved synced LRC -> {res['lrc_path']}")
+        return 0
+
     if args.command == "merge":
         from vamp.merge import format_chord_sheet, save_merged_song
 
@@ -515,6 +586,25 @@ def main(argv: list[str] | None = None) -> int:
             if res.returncode != 0:
                 return res.returncode
 
+        lyrics_file = args.lyrics_file
+        if lyrics_file is None and args.auto_lyrics:
+            from vamp.fetch_lyrics import fetch_lyrics
+
+            try:
+                fetched = fetch_lyrics(
+                    args.title or args.instrumental.name,
+                    audio_path=args.instrumental,
+                )
+            except Exception as exc:  # noqa: BLE001
+                print(f"Warning: LRCLIB lookup failed ({exc}); using WhisperX lyrics.", file=sys.stderr)
+                fetched = None
+            if fetched is not None:
+                lyrics_file = fetched["path"]
+                status = "cached" if fetched["cached"] else "fetched"
+                print(f"[{status}] Using LRCLIB lyrics: {lyrics_file}")
+            else:
+                print("Warning: No LRCLIB match found; using WhisperX lyrics.", file=sys.stderr)
+
         try:
             song = save_merged_song(
                 beats_path=beats_json,
@@ -523,7 +613,7 @@ def main(argv: list[str] | None = None) -> int:
                 output_path=out,
                 title=args.title,
                 romanize=not args.no_romanize,
-                lyrics_file=args.lyrics_file,
+                lyrics_file=lyrics_file,
             )
         except Exception as exc:  # noqa: BLE001
             print(f"Error: {exc}", file=sys.stderr)

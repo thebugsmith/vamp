@@ -20,7 +20,7 @@ uv run vamp separate path/to/song.mp3
 Run the full analysis pipeline (beats → chords → lyrics → merged `song.json` + terminal chord sheet):
 
 ```bash
-uv run vamp analyze outputs/song_Instrumental.wav outputs/song_Vocals.wav -o outputs/song.json --capo
+uv run vamp analyze outputs/song_Instrumental.wav outputs/song_Vocals.wav -o outputs/song.json --auto-lyrics --capo
 ```
 
 Or run each stage individually:
@@ -29,7 +29,8 @@ Or run each stage individually:
 uv run vamp beats outputs/song_Instrumental.wav -o outputs/beats.json
 uv run vamp chords outputs/song_Instrumental.wav --beats outputs/beats.json -o outputs/chords.json
 uv run vamp lyrics outputs/song_Vocals.wav -o outputs/lyrics.json --model small --compute-type int8
-uv run vamp merge --beats outputs/beats.json --chords outputs/chords.json --lyrics outputs/lyrics.json -o outputs/song.json --print-sheet
+uv run vamp fetch-lyrics --audio samples/song.webm -o lyrics/song.txt
+uv run vamp merge --beats outputs/beats.json --chords outputs/chords.json --lyrics outputs/lyrics.json --lyrics-file lyrics/song.txt -o outputs/song.json --print-sheet
 ```
 
 Open the synced browser viewer (aligned chords + lyrics, real-time word/chord highlighting, capo toggle, click-to-seek):
