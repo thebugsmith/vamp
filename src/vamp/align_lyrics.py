@@ -359,26 +359,84 @@ def align_lyrics_to_whisper(
             last_t0 = t0
 
     # Pass 2: Tighten any line stretched across a repeated WhisperX chorus loop,
-    # and pull subsequent lines that got pushed behind that loop back to their
-    # earliest matching WhisperX occurrence.
+    # and pull any line that jumped over an earlier identical verse/chorus back
+    # to its earliest matching WhisperX occurrence.
     repair_next_after: float | None = None
+    prev_line_end = 0.0
     for u_start, u_end in line_word_ranges:
         line_slice = user_words[u_start:u_end]
         max_reasonable = max(7.0, len(line_slice) * 0.9)
         line_hits = [word_times[i] for i in range(u_start, u_end) if word_times[i] is not None]
+
+        # If a previous line was pulled back from a repeated verse/chorus, also
+        # attempt to re-anchor completely unanchored lines in the repaired region.
         if not line_hits:
+            if repair_next_after is not None:
+                w_start_idx = next(
+                    (idx for idx, w in enumerate(whisper_words) if w["end"] >= repair_next_after),
+                    len(whisper_words),
+                )
+                local_times = _match_line_local(
+                    line_slice,
+                    whisper_words,
+                    w_start_idx=w_start_idx,
+                    w_end_time=repair_next_after + max_reasonable,
+                )
+                if local_times is not None:
+                    for offset, lt in enumerate(local_times):
+                        word_times[u_start + offset] = lt
+                        if lt is not None:
+                            matched_times[u_start + offset] = [lt]
+                    new_ends = [lt[1] for lt in local_times if lt is not None]
+                    if new_ends:
+                        repair_next_after = max(new_ends)
+                        prev_line_end = max(prev_line_end, repair_next_after)
             continue
+
         cur_start = line_hits[0][0]
         cur_end = line_hits[-1][1]
 
         needs_tighten = (cur_end - cur_start) > max_reasonable
         pushed_late = repair_next_after is not None and (cur_start - repair_next_after) > 4.0
+        went_backward = cur_start < prev_line_end - 0.1
+        jumped_forward = (cur_start - prev_line_end) > 8.0
 
-        if not needs_tighten and not pushed_late:
+        if not needs_tighten and not pushed_late and not went_backward and not jumped_forward:
+            repair_next_after = None
+            prev_line_end = max(prev_line_end, cur_end)
+            continue
+
+        if jumped_forward and not pushed_late and not went_backward and not needs_tighten:
+            # Check if this line actually appears earlier in the skipped gap.
+            w_gap_start = next(
+                (idx for idx, w in enumerate(whisper_words) if w["end"] >= prev_line_end),
+                len(whisper_words),
+            )
+            earlier_times = _match_line_local(
+                line_slice,
+                whisper_words,
+                w_start_idx=w_gap_start,
+                w_end_time=cur_start - 0.5,
+            )
+            if earlier_times is not None:
+                for offset, lt in enumerate(earlier_times):
+                    word_times[u_start + offset] = lt
+                    if lt is not None:
+                        matched_times[u_start + offset] = [lt]
+                new_ends = [lt[1] for lt in earlier_times if lt is not None]
+                if new_ends:
+                    repair_next_after = max(new_ends)
+                    prev_line_end = max(new_ends)
+                    continue
+            prev_line_end = max(prev_line_end, cur_end)
             repair_next_after = None
             continue
 
-        search_from_t = repair_next_after if pushed_late and repair_next_after is not None else cur_start - 0.1
+        search_from_t = (
+            prev_line_end
+            if went_backward
+            else (repair_next_after if pushed_late and repair_next_after is not None else cur_start - 0.1)
+        )
         w_start_idx = next(
             (idx for idx, w in enumerate(whisper_words) if w["end"] >= search_from_t),
             len(whisper_words),
@@ -397,7 +455,9 @@ def align_lyrics_to_whisper(
             new_ends = [lt[1] for lt in local_times if lt is not None]
             if new_ends:
                 repair_next_after = max(new_ends)
+                prev_line_end = max(prev_line_end, repair_next_after)
                 continue
+        prev_line_end = max(prev_line_end, cur_end)
         repair_next_after = None
 
     # Interpolate unanchored words linearly between nearest anchored neighbors.
