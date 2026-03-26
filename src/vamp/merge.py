@@ -473,6 +473,7 @@ def merge_song_data(
     title: str | None = None,
     romanize: bool = True,
     lyrics_file: Path | str | None = None,
+    audio_path: Path | str | None = None,
 ) -> dict:
     """Combine beats, beat-snapped chords, and aligned lyrics into one song JSON object."""
     raw_snapped = chords_data.get("chords", [])
@@ -502,7 +503,7 @@ def merge_song_data(
         split_on_gaps=split_on_gaps,
     )
 
-    return {
+    song: dict = {
         "title": title or Path(beats_data.get("audio_path", "song")).stem,
         "bpm": beats_data.get("bpm"),
         "key": key_info["key"],
@@ -516,6 +517,9 @@ def merge_song_data(
         "chords": chords,
         "lines": lines,
     }
+    if audio_path is not None:
+        song["audio_path"] = str(Path(audio_path).expanduser().resolve())
+    return song
 
 
 def format_chord_sheet(song: dict, *, apply_capo: bool = False) -> str:
@@ -635,6 +639,7 @@ def save_merged_song(
     title: str | None = None,
     romanize: bool = True,
     lyrics_file: Path | str | None = None,
+    audio_path: Path | str | None = None,
 ) -> dict:
     """Load intermediate JSON files, merge them, and write song.json."""
     beats_data = json.loads(Path(beats_path).expanduser().resolve().read_text())
@@ -649,6 +654,7 @@ def save_merged_song(
         title=title,
         romanize=romanize,
         lyrics_file=lyrics_file,
+        audio_path=audio_path,
     )
     out = Path(output_path).expanduser().resolve()
     out.parent.mkdir(parents=True, exist_ok=True)

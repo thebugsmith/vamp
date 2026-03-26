@@ -164,6 +164,14 @@ def serve_viewer(
         audio = Path(audio_path).expanduser().resolve()
         if not audio.is_file():
             raise FileNotFoundError(f"Audio file not found: {audio}")
+    else:
+        # Auto-load audio_path embedded in song.json when omitted on CLI.
+        try:
+            embedded = json.loads(song.read_text(encoding="utf-8")).get("audio_path")
+            if embedded and Path(embedded).is_file():
+                audio = Path(embedded).resolve()
+        except Exception:  # noqa: BLE001
+            pass
 
     handler = _make_handler(song, audio)
     server = ThreadingHTTPServer((host, port), handler)

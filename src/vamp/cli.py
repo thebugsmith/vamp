@@ -22,12 +22,15 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "examples:\n"
+            "  vamp run \"https://youtu.be/...\" --language hi --capo\n"
             "  vamp separate song.mp3 -o outputs/ -f wav\n"
             "  vamp analyze outputs/inst.wav outputs/vocals.wav -o outputs/song.json --language hi --capo\n"
             "  vamp merge --beats b.json --chords c.json --lyrics l.json --print-sheet --capo\n"
             "  vamp fetch-lyrics \"Elliot James Reay - I Think They Call This Love\"\n"
             "  vamp view outputs/song.json samples/song.webm\n\n"
             "common flags (see `vamp <command> --help` for all options):\n"
+            "  run           URL_OR_AUDIO, -o DIR, --title, --language, --whisper-model, --compute-type,\n"
+            "                --lyrics-file TXT, --no-auto-lyrics, --no-romanize, --capo, --no-view, --port, --force\n"
             "  separate      -o DIR, -m MODEL, --model-dir DIR, -f FORMAT, --single-stem, --segment-size,\n"
             "                --overlap, --batch-size, --denoise, --use-soundfile/--no-use-soundfile, -v\n"
             "  beats         -o JSON, --checkpoint, --device, --dbn\n"
@@ -385,6 +388,79 @@ def build_parser() -> argparse.ArgumentParser:
         help="Do not automatically open the browser tab.",
     )
 
+    run = subparsers.add_parser(
+        "run",
+        help="End-to-end: download (if URL) -> separate -> beats -> chords -> lyrics -> merge -> view.",
+    )
+    run.add_argument("target", help="YouTube URL or path to a local audio file.")
+    run.add_argument(
+        "-o",
+        "--output-dir",
+        type=Path,
+        default=DEFAULT_OUTPUT_DIR,
+        help=f"Directory for stems and JSON outputs (default: {DEFAULT_OUTPUT_DIR}).",
+    )
+    run.add_argument(
+        "-m",
+        "--model",
+        default=DEFAULT_MODEL,
+        help=f"Separation model filename (default: {DEFAULT_MODEL}).",
+    )
+    run.add_argument("--title", default=None, help="Optional song title override.")
+    run.add_argument(
+        "--whisper-model",
+        default="small",
+        help="WhisperX ASR model name (default: small).",
+    )
+    run.add_argument(
+        "--compute-type",
+        default="int8",
+        choices=("int8", "float16", "int8_float16", "float32"),
+        help="WhisperX compute type (default: int8).",
+    )
+    run.add_argument(
+        "--language",
+        default=None,
+        help="Force WhisperX language code (e.g. 'hi', 'en').",
+    )
+    run.add_argument(
+        "--lyrics-file",
+        type=Path,
+        default=None,
+        help="Optional clean lyrics .txt file (skips LRCLIB lookup).",
+    )
+    run.add_argument(
+        "--no-auto-lyrics",
+        action="store_true",
+        help="Skip LRCLIB auto-fetch and use WhisperX lyrics directly.",
+    )
+    run.add_argument(
+        "--no-romanize",
+        action="store_true",
+        help="Keep native Devanagari script instead of Romanizing Hindi lyrics.",
+    )
+    run.add_argument(
+        "--capo",
+        action="store_true",
+        help="Apply suggested capo when printing the chord sheet (--no-view).",
+    )
+    run.add_argument(
+        "--no-view",
+        action="store_true",
+        help="Print chord sheet to terminal instead of opening the browser viewer.",
+    )
+    run.add_argument(
+        "--port",
+        type=int,
+        default=8765,
+        help="Port for the browser viewer (default: 8765).",
+    )
+    run.add_argument(
+        "--force",
+        action="store_true",
+        help="Re-run all stages instead of reusing cached audio/stems/JSON.",
+    )
+
     return parser
 
 
@@ -633,6 +709,31 @@ def main(argv: list[str] | None = None) -> int:
                 host=args.host,
                 port=args.port,
                 open_browser=not args.no_open,
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        return 0
+
+    if args.command == "run":
+        from vamp.pipeline import run_pipeline
+
+        try:
+            run_pipeline(
+                args.target,
+                output_dir=args.output_dir,
+                title=args.title,
+                model_filename=args.model,
+                whisper_model=args.whisper_model,
+                compute_type=args.compute_type,
+                language=args.language,
+                lyrics_file=args.lyrics_file,
+                auto_lyrics=not args.no_auto_lyrics,
+                romanize=not args.no_romanize,
+                apply_capo=args.capo,
+                open_viewer=not args.no_view,
+                port=args.port,
+                force=args.force,
             )
         except Exception as exc:  # noqa: BLE001
             print(f"Error: {exc}", file=sys.stderr)
