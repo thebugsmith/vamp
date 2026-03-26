@@ -23,6 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             "examples:\n"
             "  vamp run \"https://youtu.be/...\" --language hi --capo\n"
+            "  vamp run \"https://open.spotify.com/track/...\"\n"
             "  vamp separate song.mp3 -o outputs/ -f wav\n"
             "  vamp analyze outputs/inst.wav outputs/vocals.wav -o outputs/song.json --language hi --capo\n"
             "  vamp merge --beats b.json --chords c.json --lyrics l.json --print-sheet --capo\n"
@@ -390,9 +391,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = subparsers.add_parser(
         "run",
-        help="End-to-end: download (if URL) -> separate -> beats -> chords -> lyrics -> merge -> view.",
+        help="End-to-end: download (YouTube/Spotify URL) -> separate -> beats -> chords -> lyrics -> merge -> view.",
     )
-    run.add_argument("target", help="YouTube URL or path to a local audio file.")
+    run.add_argument("target", help="YouTube URL, Spotify track URL, or path to a local audio file.")
     run.add_argument(
         "-o",
         "--output-dir",

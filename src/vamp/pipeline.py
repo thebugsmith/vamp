@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import html as html_lib
+import json
+import re
 import shutil
 import subprocess
 import sys
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 from vamp.fetch_lyrics import fetch_lyrics, slugify
@@ -12,12 +17,98 @@ from vamp.fetch_lyrics import fetch_lyrics, slugify
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SAMPLES_DIR = PROJECT_ROOT / "samples"
 DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "outputs"
+_USER_AGENT = "vamp/0.1.0 (https://github.com/local/vamp)"
+_SPOTIFY_TRACK_RE = re.compile(
+    r"(?:https?://open\.spotify\.com/(?:intl-[a-z-]+/)?track/|spotify:track:)([A-Za-z0-9]+)"
+)
+_SPOTIFY_NON_TRACK_RE = re.compile(
+    r"open\.spotify\.com/(?:intl-[a-z-]+/)?(playlist|album|artist|episode|show)/"
+)
 
 
 def is_url(target: str) -> bool:
-    """Return True if target looks like an HTTP(S) URL."""
+    """Return True if target looks like an HTTP(S) URL or Spotify URI."""
     lower = target.strip().lower()
-    return lower.startswith("http://") or lower.startswith("https://")
+    return (
+        lower.startswith("http://")
+        or lower.startswith("https://")
+        or lower.startswith("spotify:")
+    )
+
+
+def parse_spotify_track_id(target: str) -> str | None:
+    """Extract track ID from a Spotify track URL or URI, or return None."""
+    match = _SPOTIFY_TRACK_RE.search(target.strip())
+    return match.group(1) if match else None
+
+
+def resolve_spotify_track(target: str, *, timeout: float = 15.0) -> tuple[str | None, str]:
+    """Resolve a Spotify track URL to (artist, title) via public metadata.
+
+    Does NOT download audio from Spotify; the resolved artist and title are used
+    to locate the track on YouTube via yt-dlp.
+    """
+    if _SPOTIFY_NON_TRACK_RE.search(target):
+        raise ValueError(
+            "Only single Spotify track links (open.spotify.com/track/...) are supported, "
+            "not playlists/albums/artists."
+        )
+    track_id = parse_spotify_track_id(target)
+    if not track_id:
+        raise ValueError(f"Could not parse Spotify track ID from: {target}")
+
+    canonical_url = f"https://open.spotify.com/track/{track_id}"
+    track_title: str | None = None
+    artist_name: str | None = None
+
+    # 1. Public oEmbed endpoint gives the canonical track title.
+    oembed_url = f"https://open.spotify.com/oembed?{urllib.parse.urlencode({'url': canonical_url})}"
+    try:
+        req = urllib.request.Request(oembed_url, headers={"User-Agent": _USER_AGENT})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            if isinstance(data, dict) and data.get("title"):
+                track_title = str(data["title"]).strip()
+    except Exception:  # noqa: BLE001
+        pass
+
+    # 2. Public track page meta tags provide the artist name.
+    try:
+        req = urllib.request.Request(
+            canonical_url,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; vamp/0.1.0)"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            page = resp.read().decode("utf-8", errors="replace")
+
+        # Try og:description: "Artist · Album/Title · Song · Year"
+        desc_match = re.search(
+            r'<meta\s+property="og:description"\s+content="([^"]+)"',
+            page,
+            re.IGNORECASE,
+        )
+        if desc_match:
+            desc = html_lib.unescape(desc_match.group(1))
+            parts = [p.strip() for p in desc.split("·") if p.strip()]
+            if len(parts) >= 2:
+                artist_name = parts[0]
+
+        # Fallback: <title>Track - song and lyrics by Artist | Spotify</title>
+        if not artist_name or not track_title:
+            title_match = re.search(r"<title>(.*?)</title>", page, re.IGNORECASE | re.DOTALL)
+            if title_match:
+                raw_t = html_lib.unescape(title_match.group(1)).strip()
+                m = re.match(r"^(.*?)\s*-\s*song(?:\s+and\s+lyrics)?\s+by\s+(.*?)\s*\|\s*Spotify", raw_t, re.IGNORECASE)
+                if m:
+                    track_title = track_title or m.group(1).strip()
+                    artist_name = artist_name or m.group(2).strip()
+    except Exception:  # noqa: BLE001
+        pass
+
+    if not track_title:
+        raise RuntimeError(f"Could not resolve Spotify track metadata for {canonical_url}")
+
+    return artist_name, track_title
 
 
 def _yt_dlp_cmd() -> list[str]:
@@ -135,8 +226,17 @@ def run_pipeline(
     output_dir = output_dir.expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Acquire audio file (download if URL, else verify local path).
-    if is_url(target):
+    # 1. Acquire audio file (Spotify metadata -> YouTube search, YouTube URL, or local path).
+    spotify_query: str | None = None
+    if parse_spotify_track_id(target) or _SPOTIFY_NON_TRACK_RE.search(target):
+        sp_artist, sp_track = resolve_spotify_track(target)
+        spotify_query = f"{sp_artist} - {sp_track}" if sp_artist else sp_track
+        print(f"[spotify] Resolved track: {spotify_query}")
+        if not title:
+            title = sp_track
+        search_target = f"ytsearch1:{sp_artist} {sp_track} audio" if sp_artist else f"ytsearch1:{sp_track} audio"
+        audio_path = download_youtube_audio(search_target, samples_dir=samples_dir, overwrite=force)
+    elif is_url(target):
         audio_path = download_youtube_audio(target, samples_dir=samples_dir, overwrite=force)
     else:
         audio_path = Path(target).expanduser().resolve()
@@ -205,7 +305,7 @@ def run_pipeline(
     resolved_lyrics_file: Path | None = lyrics_file.expanduser().resolve() if lyrics_file else None
     if resolved_lyrics_file is None and auto_lyrics:
         try:
-            fetched = fetch_lyrics(title or clean_stem, audio_path=audio_path)
+            fetched = fetch_lyrics(spotify_query or title or clean_stem, audio_path=audio_path)
         except Exception as exc:  # noqa: BLE001
             print(f"Warning: LRCLIB lookup failed ({exc}); using WhisperX lyrics.", file=sys.stderr)
             fetched = None

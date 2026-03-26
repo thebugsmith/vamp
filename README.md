@@ -11,10 +11,11 @@ CLI-first song analysis prototype (audio separation now; chord recognition, key 
 
 ## Usage
 
-One-command end-to-end run from a YouTube link (downloads, separates, extracts beats/chords/lyrics, fetches LRCLIB lyrics, merges, and opens the browser viewer — caching every stage):
+One-command end-to-end run from a YouTube link or Spotify track link (downloads audio via YouTube, separates, extracts beats/chords/lyrics, fetches LRCLIB lyrics, merges, and opens the browser viewer — caching every stage):
 
 ```bash
 uv run vamp run "https://youtu.be/..." --language hi
+uv run vamp run "https://open.spotify.com/track/..."
 uv run vamp run "https://youtu.be/..." --no-view --capo
 ```
 
