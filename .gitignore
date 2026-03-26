@@ -16,6 +16,7 @@ models/*.yaml
 models/*.json
 !models/.gitkeep
 outputs/
+samples/
 *.wav
 *.mp3
 *.flac
