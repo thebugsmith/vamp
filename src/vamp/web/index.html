@@ -308,6 +308,25 @@
       background: var(--border);
     }
 
+    .key-change-banner {
+      margin: 22px 0 8px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: #ffd8a0;
+      background: rgba(240, 168, 75, 0.12);
+      border: 1px solid rgba(240, 168, 75, 0.35);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+    }
+
+    .key-change-banner:hover {
+      border-color: var(--accent);
+    }
+
     .line {
       position: relative;
       display: flex;
@@ -740,8 +759,21 @@
       tokenEls = [];
       chordTagEls = new Map();
 
+      const keySections = song.key_sections || [];
       let lastSection = null;
+      let nextKeyIdx = keySections.length > 1 ? 1 : keySections.length;
+
       for (const line of song.lines || []) {
+        while (nextKeyIdx < keySections.length && line.start >= keySections[nextKeyIdx].start) {
+          const ks = keySections[nextKeyIdx];
+          const badge = document.createElement("div");
+          badge.className = "key-change-banner";
+          badge.textContent = `Key change → ${ks.key} (${fmtTime(ks.start)})`;
+          badge.addEventListener("click", () => seekTo(ks.start));
+          els.sheet.appendChild(badge);
+          nextKeyIdx += 1;
+        }
+
         if (line.type === "lyric" && line.section && line.section !== lastSection) {
           const h = document.createElement("div");
           h.className = "section-header";
@@ -901,7 +933,19 @@
         els.totTime.textContent = fmtTime(els.audio.duration);
       }
 
-      // 1. Current / next chord banner
+      // 1. Current / next chord banner + live key section pill
+      const keySections = song.key_sections || [];
+      if (keySections.length > 1) {
+        if (rawTime === 0 && els.audio.paused) {
+          els.key.textContent = keySections.map(k => k.key).join(" → ");
+        } else {
+          let activeKey = keySections[0].key;
+          for (const ks of keySections) {
+            if (t >= ks.start) activeKey = ks.key;
+          }
+          els.key.textContent = activeKey;
+        }
+      }
       const cIdx = findActiveChord(t);
       const curChord = cIdx >= 0 ? song.chords[cIdx] : null;
       const nxtChord = cIdx + 1 < (song.chords || []).length ? song.chords[cIdx + 1] : null;
@@ -1078,7 +1122,10 @@
 
       document.title = `${song.title || "Song"} — Vamp`;
       els.title.textContent = song.title || "Untitled";
-      els.key.textContent = song.key || "—";
+      const keySections = song.key_sections || [];
+      els.key.textContent = keySections.length > 1
+        ? keySections.map(k => k.key).join(" → ")
+        : (song.key || "—");
       els.bpm.textContent = song.bpm ? Math.round(song.bpm) : "—";
       els.capo.textContent = song.capo ? `Fret ${song.capo}` : "None";
       els.offsetVal.textContent = "0.0s";

@@ -49,24 +49,37 @@ OPEN_GUITAR_CHORDS: set[tuple[int, bool]] = {
 
 # Diatonic triad qualities per semitone degree offset.
 MAJOR_SCALE_TRIADS: tuple[tuple[int, bool, float], ...] = (
-    (0, False, 1.35),  # I   (tonic bonus)
+    (0, False, 1.4),   # I   (tonic bonus)
     (2, True, 1.0),    # ii
     (4, True, 0.9),    # iii
     (5, False, 1.15),  # IV
-    (7, False, 1.2),   # V
-    (9, True, 1.05),   # vi
+    (7, False, 1.25),  # V
+    (9, True, 1.0),    # vi
     (11, True, 0.6),   # vii°
 )
 MINOR_SCALE_TRIADS: tuple[tuple[int, bool, float], ...] = (
     (0, True, 1.35),   # i   (tonic bonus)
     (2, True, 0.6),    # ii°
-    (3, False, 1.05),  # III
+    (3, False, 1.0),   # III
     (5, True, 1.15),   # iv
-    (7, True, 1.0),    # v
-    (7, False, 1.15),  # V   (harmonic minor dominant)
+    (7, True, 0.95),   # v
+    (7, False, 1.0),   # V   (harmonic minor dominant — slightly below major V)
     (8, False, 1.0),   # VI
-    (10, False, 1.0),  # VII
+    (10, False, 0.95), # VII
 )
+
+_ALL_KEYS: tuple[tuple[int, str], ...] = tuple(
+    (tonic, mode) for tonic in range(12) for mode in ("major", "minor")
+)
+_DIATONIC_WEIGHTS: dict[tuple[int, str], dict[tuple[int, bool], float]] = {
+    (tonic, mode): {
+        ((tonic + offset) % 12, is_min): weight
+        for offset, is_min, weight in (
+            MAJOR_SCALE_TRIADS if mode == "major" else MINOR_SCALE_TRIADS
+        )
+    }
+    for tonic, mode in _ALL_KEYS
+}
 
 
 def parse_chord_label(label: str) -> tuple[int, str, str] | None:
@@ -134,10 +147,153 @@ def format_chord(label: str, *, transpose: int = 0, use_flats: bool = False) -> 
     return result
 
 
+def _key_label_info(tonic: int, mode: str) -> dict:
+    use_flats = tonic in FLAT_KEY_INDICES or (mode == "minor" and tonic in {0, 2, 5, 7, 10})
+    names = NOTE_NAMES_FLAT if use_flats else NOTE_NAMES_SHARP
+    tonic_name = names[tonic]
+    return {
+        "key": f"{tonic_name} {mode}",
+        "tonic": tonic_name,
+        "mode": mode,
+        "use_flats": use_flats,
+    }
+
+
+def _chord_key_emission(
+    chord_key: tuple[int, bool],
+    prev_chord_key: tuple[int, bool] | None,
+    dur: float,
+    key_state: tuple[int, str],
+) -> float:
+    """Score how well a chord (plus optional V->I cadence) fits a candidate key."""
+    tonic, mode = key_state
+    weight = _DIATONIC_WEIGHTS[key_state].get(chord_key, -0.35)
+    score = dur * weight
+
+    # Reward authentic dominant-to-tonic cadences (V -> I / V -> i).
+    tonic_pair = (tonic, mode == "minor")
+    dom_pair = ((tonic + 7) % 12, False)
+    if prev_chord_key == dom_pair and chord_key == tonic_pair:
+        score += dur * 0.9
+    elif prev_chord_key == ((tonic + 5) % 12, mode == "minor") and chord_key == tonic_pair:
+        score += dur * 0.35
+    return score
+
+
+def detect_key_sections(
+    chords: list[dict],
+    *,
+    switch_penalty: float = 12.0,
+    min_section_duration: float = 12.0,
+) -> list[dict]:
+    """Detect the key across time using Viterbi decoding over all 24 keys.
+
+    Sustained modulations (e.g. Eb major -> F major) produce multiple sections;
+    brief borrowed chords or secondary dominants are absorbed smoothly.
+    """
+    events: list[tuple[float, float, tuple[int, bool]]] = []
+    for seg in chords:
+        parsed = parse_chord_label(seg["chord"])
+        if parsed is None:
+            continue
+        start = float(seg["start"])
+        end = float(seg["end"])
+        if end <= start:
+            continue
+        events.append((start, end, (parsed[0], _is_minor_quality(parsed[1]))))
+
+    if not events:
+        return []
+
+    n_states = len(_ALL_KEYS)
+    dp: list[list[float]] = []
+    backptr: list[list[int]] = []
+
+    # Initialize on the first chord.
+    first_dur = events[0][1] - events[0][0]
+    first_row = [
+        _chord_key_emission(events[0][2], None, first_dur, _ALL_KEYS[s])
+        for s in range(n_states)
+    ]
+    dp.append(first_row)
+    backptr.append([-1] * n_states)
+
+    # Forward pass.
+    for i in range(1, len(events)):
+        start, end, ck = events[i]
+        prev_ck = events[i - 1][2]
+        dur = end - start
+        prev_dp = dp[i - 1]
+        best_prev_val = max(prev_dp)
+        best_prev_idx = prev_dp.index(best_prev_val)
+
+        cur_row: list[float] = []
+        cur_bp: list[int] = []
+        for s in range(n_states):
+            stay = prev_dp[s]
+            switch = best_prev_val - switch_penalty
+            if stay >= switch:
+                prev_best = stay
+                bp = s
+            else:
+                prev_best = switch
+                bp = best_prev_idx
+            em = _chord_key_emission(ck, prev_ck, dur, _ALL_KEYS[s])
+            cur_row.append(prev_best + em)
+            cur_bp.append(bp)
+        dp.append(cur_row)
+        backptr.append(cur_bp)
+
+    # Backtrack optimal key sequence.
+    states = [0] * len(events)
+    states[-1] = max(range(n_states), key=lambda s: dp[-1][s])
+    for i in range(len(events) - 2, -1, -1):
+        states[i] = backptr[i + 1][states[i + 1]]
+
+    # Group consecutive identical states into sections.
+    raw_sections: list[dict] = []
+    for (start, end, _ck), s_idx in zip(events, states):
+        tonic, mode = _ALL_KEYS[s_idx]
+        if raw_sections and raw_sections[-1]["_state"] == s_idx:
+            raw_sections[-1]["end"] = round(end, 4)
+        else:
+            info = _key_label_info(tonic, mode)
+            raw_sections.append(
+                {
+                    "_state": s_idx,
+                    "start": round(start, 4),
+                    "end": round(end, 4),
+                    **info,
+                }
+            )
+
+    # Absorb any short edge/interior blip below min_section_duration.
+    if len(raw_sections) > 1:
+        merged: list[dict] = []
+        for sec in raw_sections:
+            dur = sec["end"] - sec["start"]
+            if dur < min_section_duration and merged:
+                merged[-1]["end"] = sec["end"]
+            elif dur < min_section_duration and not merged:
+                merged.append(sec)
+            else:
+                if merged and (merged[-1]["end"] - merged[-1]["start"]) < min_section_duration:
+                    sec["start"] = merged[-1]["start"]
+                    merged.pop()
+                if merged and merged[-1]["_state"] == sec["_state"]:
+                    merged[-1]["end"] = sec["end"]
+                else:
+                    merged.append(sec)
+        raw_sections = merged
+
+    for sec in raw_sections:
+        sec.pop("_state", None)
+    return raw_sections
+
+
 def estimate_key(chords: list[dict]) -> dict:
-    """Estimate musical key by scoring chord durations against all 24 major/minor keys."""
-    # Accumulate duration per (root_pc, is_minor).
-    durations: dict[tuple[int, bool], float] = {}
+    """Estimate musical key by scoring chord durations and cadences against all 24 keys."""
+    events: list[tuple[float, tuple[int, bool]]] = []
     first_chord: tuple[int, bool] | None = None
     last_chord: tuple[int, bool] | None = None
 
@@ -148,51 +304,55 @@ def estimate_key(chords: list[dict]) -> dict:
         dur = max(0.0, float(seg["end"]) - float(seg["start"]))
         if dur <= 0:
             continue
-        key = (parsed[0], _is_minor_quality(parsed[1]))
-        durations[key] = durations.get(key, 0.0) + dur
+        ck = (parsed[0], _is_minor_quality(parsed[1]))
+        events.append((dur, ck))
         if first_chord is None:
-            first_chord = key
-        last_chord = key
+            first_chord = ck
+        last_chord = ck
 
-    if not durations:
+    if not events:
         return {"key": "Unknown", "tonic": None, "mode": None, "confidence": 0.0, "use_flats": False}
 
-    total_dur = sum(durations.values())
-    best_score = -1.0
-    best_tonic = 0
-    best_mode = "major"
-    second_score = 0.0
+    # For songs that modulate, prefer the opening section's key as the primary key.
+    sections = detect_key_sections(chords)
+    total_dur = sum(d for d, _ in events)
 
-    for tonic in range(12):
-        for mode, template in (("major", MAJOR_SCALE_TRIADS), ("minor", MINOR_SCALE_TRIADS)):
-            score = 0.0
-            for offset, is_min, weight in template:
-                score += durations.get(((tonic + offset) % 12, is_min), 0.0) * weight
-            # Mild musical tie-breaker for opening/closing on the tonic chord.
-            tonic_key = (tonic, mode == "minor")
-            if first_chord == tonic_key:
-                score += total_dur * 0.05
-            if last_chord == tonic_key:
-                score += total_dur * 0.08
-            if score > best_score:
-                second_score = best_score
-                best_score = score
-                best_tonic = tonic
-                best_mode = mode
-            elif score > second_score:
-                second_score = score
+    scores: list[tuple[float, int, str]] = []
+    for tonic, mode in _ALL_KEYS:
+        score = 0.0
+        for i, (dur, ck) in enumerate(events):
+            prev_ck = events[i - 1][1] if i > 0 else None
+            score += _chord_key_emission(ck, prev_ck, dur, (tonic, mode))
+        tonic_key = (tonic, mode == "minor")
+        if first_chord == tonic_key:
+            score += total_dur * 0.05
+        if last_chord == tonic_key:
+            score += total_dur * 0.08
+        scores.append((score, tonic, mode))
 
-    use_flats = best_tonic in FLAT_KEY_INDICES or (best_mode == "minor" and best_tonic in {0, 2, 5, 7, 10})
-    names = NOTE_NAMES_FLAT if use_flats else NOTE_NAMES_SHARP
-    tonic_name = names[best_tonic]
+    scores.sort(reverse=True, key=lambda x: x[0])
+    best_score, best_tonic, best_mode = scores[0]
+    second_score = scores[1][0] if len(scores) > 1 else 0.0
+
+    # If modulation detection found multiple sustained keys, use the opening section's key
+    # (avoids blending e.g. Eb major + F major into C minor).
+    if len(sections) >= 2:
+        opening = sections[0]
+        confidence = round(min(1.0, max(0.0, (best_score - second_score) / total_dur + 0.5)), 3) if total_dur else 0.0
+        return {
+            "key": opening["key"],
+            "tonic": opening["tonic"],
+            "mode": opening["mode"],
+            "confidence": confidence,
+            "use_flats": opening["use_flats"],
+        }
+
+    info = _key_label_info(best_tonic, best_mode)
     confidence = round(min(1.0, max(0.0, (best_score - second_score) / total_dur + 0.5)), 3) if total_dur else 0.0
 
     return {
-        "key": f"{tonic_name} {best_mode}",
-        "tonic": tonic_name,
-        "mode": best_mode,
+        **info,
         "confidence": confidence,
-        "use_flats": use_flats,
     }
 
 
@@ -422,6 +582,14 @@ def anchor_chords_to_lyrics(
                 # Single pickup chord right before the very first lyric line.
                 line.setdefault("leading_chords", []).append(_make_chord_ref(bucket[0]))
             else:
+                # If the last chord before the first line sits right before the lyric
+                # (after a gap from the intro), peel it off as a leading pickup chord.
+                if (
+                    len(bucket) >= 2
+                    and (line["start"] - bucket[-1]["start"]) <= edge_window
+                    and (bucket[-1]["start"] - bucket[-2]["end"]) > 1.0
+                ):
+                    line.setdefault("leading_chords", []).append(_make_chord_ref(bucket.pop()))
                 instrumental_buckets[li] = bucket
 
     tail_bucket = unplaced[u_cursor:]
@@ -477,6 +645,7 @@ def merge_song_data(
 ) -> dict:
     """Combine beats, beat-snapped chords, and aligned lyrics into one song JSON object."""
     raw_snapped = chords_data.get("chords", [])
+    key_sections = detect_key_sections(raw_snapped)
     key_info = estimate_key(raw_snapped)
     capo_info = estimate_capo(raw_snapped)
     use_flats = bool(key_info.get("use_flats", False))
@@ -508,6 +677,7 @@ def merge_song_data(
         "bpm": beats_data.get("bpm"),
         "key": key_info["key"],
         "key_confidence": key_info["confidence"],
+        "key_sections": key_sections,
         "capo": capo_info["capo"],
         "capo_open_chord_ratio": capo_info["open_chord_ratio"],
         "language": lyrics_data.get("language"),
@@ -533,9 +703,14 @@ def format_chord_sheet(song: dict, *, apply_capo: bool = False) -> str:
             return chord_entry["display"]
         return format_chord(chord_entry["chord"], transpose=transpose, use_flats=False)
 
+    key_sections = song.get("key_sections") or []
+    key_summary = song.get("key", "Unknown")
+    if len(key_sections) > 1:
+        key_summary = " → ".join(sec["key"] for sec in key_sections)
+
     out: list[str] = [
         f"Title: {song.get('title', 'Unknown')}",
-        f"Key: {song.get('key', 'Unknown')}  |  BPM: {song.get('bpm', '?')}  |  "
+        f"Key: {key_summary}  |  BPM: {song.get('bpm', '?')}  |  "
         f"Suggested Capo: {capo} ({round((song.get('capo_open_chord_ratio') or 0) * 100)}% open)",
     ]
     if apply_capo and capo > 0:
@@ -543,7 +718,14 @@ def format_chord_sheet(song: dict, *, apply_capo: bool = False) -> str:
     out.append("")
 
     last_section: str | None = None
+    next_key_idx = 1 if len(key_sections) > 1 else len(key_sections)
     for line in song.get("lines", []):
+        while next_key_idx < len(key_sections) and line["start"] >= key_sections[next_key_idx]["start"]:
+            sec_k = key_sections[next_key_idx]
+            out.append(f"=== Key change: {sec_k['key']} ({_fmt_time(sec_k['start'])}) ===")
+            out.append("")
+            next_key_idx += 1
+
         if line["type"] == "instrumental":
             labels = "  ".join(_label(c) for c in line.get("chords", []))
             out.append(f"[{_fmt_time(line['start'])}]  [Instrumental] {labels}")
