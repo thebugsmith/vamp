@@ -12,12 +12,27 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from vamp.fetch_lyrics import fetch_lyrics, slugify
+from vamp.fetch_lyrics import fetch_lyrics, parse_query_from_name
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SAMPLES_DIR = PROJECT_ROOT / "samples"
 DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "outputs"
 _USER_AGENT = "vamp/0.1.0 (https://github.com/local/vamp)"
+_UNSAFE_DIR_CHARS_RE = re.compile(r'[\\/:*?"<>|｜¦⧸]+')
+
+
+def sanitize_dirname(name: str) -> str:
+    """Make a human-readable directory name safe across filesystems."""
+    s = _UNSAFE_DIR_CHARS_RE.sub("-", name)
+    s = re.sub(r"\s+", " ", s).strip(" .-")
+    return s or "song"
+
+
+def song_folder_name(artist: str | None, track: str) -> str:
+    """Build a clean '<Artist> - <Song>' folder name (or '<Song>' if no artist)."""
+    if artist and track:
+        return sanitize_dirname(f"{artist} - {track}")
+    return sanitize_dirname(track or artist or "song")
 _SPOTIFY_TRACK_RE = re.compile(
     r"(?:https?://open\.spotify\.com/(?:intl-[a-z-]+/)?track/|spotify:track:)([A-Za-z0-9]+)"
 )
@@ -183,13 +198,18 @@ def download_youtube_audio(
     return matches[0]
 
 
-def _find_cached_stems(audio_path: Path, output_dir: Path, model_filename: str) -> tuple[Path, Path] | None:
-    """Locate existing (instrumental, vocals) stems for an audio file, if present."""
+def _find_cached_stems(song_dir: Path, audio_path: Path, model_filename: str) -> tuple[Path, Path] | None:
+    """Locate existing (instrumental, vocals) stems inside a song directory."""
+    clean_inst = song_dir / "instrumental.wav"
+    clean_voc = song_dir / "vocals.wav"
+    if clean_inst.is_file() and clean_voc.is_file():
+        return clean_inst, clean_voc
+
     model_stem = Path(model_filename).stem
-    inst = output_dir / f"{audio_path.stem}_(Instrumental)_{model_stem}.wav"
-    voc = output_dir / f"{audio_path.stem}_(Vocals)_{model_stem}.wav"
-    if inst.is_file() and voc.is_file():
-        return inst, voc
+    raw_inst = song_dir / f"{audio_path.stem}_(Instrumental)_{model_stem}.wav"
+    raw_voc = song_dir / f"{audio_path.stem}_(Vocals)_{model_stem}.wav"
+    if raw_inst.is_file() and raw_voc.is_file():
+        return raw_inst, raw_voc
     return None
 
 
@@ -228,13 +248,20 @@ def run_pipeline(
 
     # 1. Acquire audio file (Spotify metadata -> YouTube search, YouTube URL, or local path).
     spotify_query: str | None = None
+    resolved_artist: str | None = None
+    resolved_track: str | None = None
+
     if parse_spotify_track_id(target) or _SPOTIFY_NON_TRACK_RE.search(target):
-        sp_artist, sp_track = resolve_spotify_track(target)
-        spotify_query = f"{sp_artist} - {sp_track}" if sp_artist else sp_track
+        resolved_artist, resolved_track = resolve_spotify_track(target)
+        spotify_query = f"{resolved_artist} - {resolved_track}" if resolved_artist else resolved_track
         print(f"[spotify] Resolved track: {spotify_query}")
         if not title:
-            title = sp_track
-        search_target = f"ytsearch1:{sp_artist} {sp_track} audio" if sp_artist else f"ytsearch1:{sp_track} audio"
+            title = resolved_track
+        search_target = (
+            f"ytsearch1:{resolved_artist} {resolved_track} audio"
+            if resolved_artist
+            else f"ytsearch1:{resolved_track} audio"
+        )
         audio_path = download_youtube_audio(search_target, samples_dir=samples_dir, overwrite=force)
     elif is_url(target):
         audio_path = download_youtube_audio(target, samples_dir=samples_dir, overwrite=force)
@@ -243,19 +270,28 @@ def run_pipeline(
         if not audio_path.is_file():
             raise FileNotFoundError(f"Audio file not found: {audio_path}")
 
-    # Clean slug for output JSON artifacts.
+    # Build a clean per-song directory: outputs/<Artist - Song>/
     clean_stem = audio_path.stem
     if " [" in clean_stem and clean_stem.endswith("]"):
         clean_stem = clean_stem.rsplit(" [", 1)[0]
-    slug = slugify(title or clean_stem)
 
-    beats_json = output_dir / f"{slug}_beats.json"
-    chords_json = output_dir / f"{slug}_chords.json"
-    lyrics_json = output_dir / f"{slug}_lyrics.json"
-    song_json = output_dir / f"{slug}_song.json"
+    parsed_artist, parsed_track = parse_query_from_name(clean_stem)
+    folder_artist = resolved_artist or parsed_artist
+    folder_track = title or resolved_track or parsed_track or clean_stem
+    song_dir = output_dir / song_folder_name(folder_artist, folder_track)
+    song_dir.mkdir(parents=True, exist_ok=True)
 
-    # 2. Separate into Instrumental + Vocals stems.
-    cached_stems = None if force else _find_cached_stems(audio_path, output_dir, model_filename)
+    inst_clean = song_dir / "instrumental.wav"
+    voc_clean = song_dir / "vocals.wav"
+    beats_json = song_dir / "beats.json"
+    chords_json = song_dir / "chords.json"
+    lyrics_json = song_dir / "lyrics.json"
+    song_json = song_dir / "song.json"
+
+    print(f"[output] {song_dir}")
+
+    # 2. Separate into Instrumental + Vocals stems inside song_dir.
+    cached_stems = None if force else _find_cached_stems(song_dir, audio_path, model_filename)
     if cached_stems is not None:
         inst_path, voc_path = cached_stems
         print(f"[cached] Stems: {inst_path.name}, {voc_path.name}")
@@ -263,14 +299,20 @@ def run_pipeline(
         print(f"[1/4] Separating audio: {audio_path.name}")
         _run_stage([
             "separate", str(audio_path),
-            "-o", str(output_dir),
+            "-o", str(song_dir),
             "-m", model_filename,
             "-f", "wav",
         ])
-        found = _find_cached_stems(audio_path, output_dir, model_filename)
+        found = _find_cached_stems(song_dir, audio_path, model_filename)
         if found is None:
-            raise FileNotFoundError(f"Expected separated stems not found in {output_dir} for {audio_path.name}")
-        inst_path, voc_path = found
+            raise FileNotFoundError(f"Expected separated stems not found in {song_dir} for {audio_path.name}")
+        raw_inst, raw_voc = found
+        # Normalize long audio-separator filenames to clean instrumental.wav / vocals.wav.
+        if raw_inst != inst_clean:
+            raw_inst.replace(inst_clean)
+        if raw_voc != voc_clean:
+            raw_voc.replace(voc_clean)
+        inst_path, voc_path = inst_clean, voc_clean
 
     # 3. Beats.
     if beats_json.is_file() and not force:
@@ -319,12 +361,7 @@ def run_pipeline(
     # 7. Merge into song.json (storing audio_path so `vamp view song.json` auto-loads it).
     from vamp.merge import format_chord_sheet, save_merged_song
 
-    display_title = title
-    if not display_title:
-        from vamp.fetch_lyrics import parse_query_from_name
-
-        _, parsed_track = parse_query_from_name(clean_stem)
-        display_title = parsed_track or clean_stem
+    display_title = title or folder_track
 
     song = save_merged_song(
         beats_path=beats_json,
