@@ -236,6 +236,7 @@ def run_pipeline(
     open_viewer: bool = True,
     port: int = 8765,
     force: bool = False,
+    keep_stems: bool = False,
 ) -> Path:
     """Run download (optional) -> separate -> beats -> chords -> lyrics -> merge -> view.
 
@@ -290,29 +291,39 @@ def run_pipeline(
 
     print(f"[output] {song_dir}")
 
-    # 2. Separate into Instrumental + Vocals stems inside song_dir.
-    cached_stems = None if force else _find_cached_stems(song_dir, audio_path, model_filename)
-    if cached_stems is not None:
-        inst_path, voc_path = cached_stems
-        print(f"[cached] Stems: {inst_path.name}, {voc_path.name}")
+    # 2. Separate into Instrumental + Vocals stems (only needed if any ML stage still has to run).
+    needs_ml = force or not (beats_json.is_file() and chords_json.is_file() and lyrics_json.is_file())
+    inst_path = inst_clean
+    voc_path = voc_clean
+    created_or_found_stems = False
+
+    if not needs_ml:
+        print("[cached] Skipping separation (beats, chords, and lyrics JSON already exist)")
     else:
-        print(f"[1/4] Separating audio: {audio_path.name}")
-        _run_stage([
-            "separate", str(audio_path),
-            "-o", str(song_dir),
-            "-m", model_filename,
-            "-f", "wav",
-        ])
-        found = _find_cached_stems(song_dir, audio_path, model_filename)
-        if found is None:
-            raise FileNotFoundError(f"Expected separated stems not found in {song_dir} for {audio_path.name}")
-        raw_inst, raw_voc = found
-        # Normalize long audio-separator filenames to clean instrumental.wav / vocals.wav.
-        if raw_inst != inst_clean:
-            raw_inst.replace(inst_clean)
-        if raw_voc != voc_clean:
-            raw_voc.replace(voc_clean)
-        inst_path, voc_path = inst_clean, voc_clean
+        cached_stems = None if force else _find_cached_stems(song_dir, audio_path, model_filename)
+        if cached_stems is not None:
+            inst_path, voc_path = cached_stems
+            created_or_found_stems = True
+            print(f"[cached] Stems: {inst_path.name}, {voc_path.name}")
+        else:
+            print(f"[1/4] Separating audio: {audio_path.name}")
+            _run_stage([
+                "separate", str(audio_path),
+                "-o", str(song_dir),
+                "-m", model_filename,
+                "-f", "wav",
+            ])
+            found = _find_cached_stems(song_dir, audio_path, model_filename)
+            if found is None:
+                raise FileNotFoundError(f"Expected separated stems not found in {song_dir} for {audio_path.name}")
+            raw_inst, raw_voc = found
+            # Normalize long audio-separator filenames to clean instrumental.wav / vocals.wav.
+            if raw_inst != inst_clean:
+                raw_inst.replace(inst_clean)
+            if raw_voc != voc_clean:
+                raw_voc.replace(voc_clean)
+            inst_path, voc_path = inst_clean, voc_clean
+            created_or_found_stems = True
 
     # 3. Beats.
     if beats_json.is_file() and not force:
@@ -378,6 +389,16 @@ def run_pipeline(
         f"(key={song['key']}, capo={song['capo']}, bpm={song['bpm']}, "
         f"chords={len(song['chords'])}, lines={len(song['lines'])})"
     )
+
+    # Remove bulky separated WAV stems once all downstream stages succeeded.
+    if not keep_stems and created_or_found_stems:
+        removed: list[str] = []
+        for stem_file in (inst_path, voc_path):
+            if stem_file.is_file():
+                stem_file.unlink()
+                removed.append(stem_file.name)
+        if removed:
+            print(f"[cleanup] Removed separated stems: {', '.join(removed)}")
 
     if open_viewer:
         from vamp.viewer import serve_viewer

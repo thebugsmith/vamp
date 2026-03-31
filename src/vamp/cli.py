@@ -31,7 +31,7 @@ def build_parser() -> argparse.ArgumentParser:
             "  vamp view outputs/song.json samples/song.webm\n\n"
             "common flags (see `vamp <command> --help` for all options):\n"
             "  run           URL_OR_AUDIO, -o DIR, --title, --language, --whisper-model, --compute-type,\n"
-            "                --lyrics-file TXT, --no-auto-lyrics, --no-romanize, --capo, --no-view, --port, --force\n"
+            "                --lyrics-file TXT, --no-auto-lyrics, --no-romanize, --capo, --no-view, --port, --keep-stems, --force\n"
             "  separate      -o DIR, -m MODEL, --model-dir DIR, -f FORMAT, --single-stem, --segment-size,\n"
             "                --overlap, --batch-size, --denoise, --use-soundfile/--no-use-soundfile, -v\n"
             "  beats         -o JSON, --checkpoint, --device, --dbn\n"
@@ -457,6 +457,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Port for the browser viewer (default: 8765).",
     )
     run.add_argument(
+        "--keep-stems",
+        action="store_true",
+        help="Keep separated instrumental.wav and vocals.wav after finishing.",
+    )
+    run.add_argument(
         "--force",
         action="store_true",
         help="Re-run all stages instead of reusing cached audio/stems/JSON.",
@@ -735,6 +740,7 @@ def main(argv: list[str] | None = None) -> int:
                 open_viewer=not args.no_view,
                 port=args.port,
                 force=args.force,
+                keep_stems=args.keep_stems,
             )
         except Exception as exc:  # noqa: BLE001
             print(f"Error: {exc}", file=sys.stderr)
