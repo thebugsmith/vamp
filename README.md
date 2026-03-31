@@ -4,6 +4,13 @@ CLI-first song analysis prototype (audio separation now; chord recognition, key 
 
 ## Setup
 
+Run the one-step setup script (idempotent):
+
+```bash
+./scripts/setup.sh
+```
+
+Or manually:
 - Python 3.12 managed with `uv`
 - Dependencies installed via `uv sync` (`audio-separator[gpu]`, `beat-this`, `lv-chordia`, `librosa<1.0` for `audioread` compatibility, `nvidia-curand` for ONNX Runtime CUDA)
 - WhisperX lives in an isolated `.venv-whisperx` (gitignored) so its pinned PyTorch 2.8 / CUDA 12 / CPU `onnxruntime` deps don't conflict with the main CUDA 13 environment
