@@ -1,0 +1,93 @@
+import json
+import tempfile
+import threading
+import unittest
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+from vamp.fetch_lyrics import parse_query_from_name
+from vamp.pipeline import (
+    is_url,
+    parse_spotify_track_id,
+    resolve_spotify_track,
+    sanitize_dirname,
+    song_folder_name,
+)
+from vamp.viewer import _make_handler
+
+
+class TestFetchAndPipeline(unittest.TestCase):
+    def test_parse_query_from_youtube_filenames(self) -> None:
+        self.assertEqual(
+            parse_query_from_name(
+                "samples/Elliot James Reay - I Think They Call This Love (Official Music Video).flac"
+            ),
+            ("Elliot James Reay", "I Think They Call This Love"),
+        )
+        self.assertEqual(
+            parse_query_from_name("AC⧸DC - Back In Black (Official 4K Video).webm"),
+            ("AC/DC", "Back In Black"),
+        )
+        self.assertEqual(
+            parse_query_from_name("DILRUBA DILNASHEEN - Dilfek - Rito Riba ｜ Siddhant Kaushal.webm"),
+            ("Rito Riba", "DILRUBA DILNASHEEN"),
+        )
+
+    def test_spotify_parsing_and_playlist_rejection(self) -> None:
+        self.assertEqual(
+            parse_spotify_track_id("https://open.spotify.com/track/08mG3Y1vljYA6bvDt4Wqkj?si=xyz"),
+            "08mG3Y1vljYA6bvDt4Wqkj",
+        )
+        self.assertEqual(
+            parse_spotify_track_id("spotify:track:08mG3Y1vljYA6bvDt4Wqkj"),
+            "08mG3Y1vljYA6bvDt4Wqkj",
+        )
+        self.assertIsNone(parse_spotify_track_id("samples/local_song.mp3"))
+        self.assertFalse(is_url("samples/local_song.mp3"))
+        self.assertTrue(is_url("https://youtu.be/abc"))
+        self.assertTrue(is_url("spotify:track:08mG3Y1vljYA6bvDt4Wqkj"))
+        with self.assertRaises(ValueError):
+            resolve_spotify_track("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M")
+
+    def test_song_folder_sanitization(self) -> None:
+        self.assertEqual(sanitize_dirname("AC/DC"), "AC-DC")
+        self.assertEqual(song_folder_name("AC/DC", "Back In Black"), "AC-DC - Back In Black")
+        self.assertEqual(song_folder_name(None, "Solo Track"), "Solo Track")
+
+    def test_viewer_http11_range_streaming(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            audio = tmp_path / "sample.wav"
+            payload = bytes(range(256)) * 8  # 2048 bytes
+            audio.write_bytes(payload)
+            song = tmp_path / "song.json"
+            song.write_text(json.dumps({"title": "Demo", "chords": [], "lines": []}))
+
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(song, audio))
+            port = srv.server_address[1]
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                with opener.open(f"http://127.0.0.1:{port}/api/song") as r:
+                    data = json.loads(r.read())
+                    self.assertEqual(r.status, 200)
+                    self.assertTrue(data["has_audio"])
+
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/audio",
+                    headers={"Range": "bytes=100-199"},
+                )
+                with opener.open(req) as r:
+                    chunk = r.read()
+                    self.assertEqual(r.version, 11)
+                    self.assertEqual(r.status, 206)
+                    self.assertEqual(r.headers["Content-Range"], f"bytes 100-199/{len(payload)}")
+                    self.assertEqual(chunk, payload[100:200])
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()
