@@ -1,8 +1,8 @@
 """Auto-fetch clean (and synced LRC) lyrics from the public LRCLIB API.
 
 Zero extra dependencies (stdlib urllib only, no API key required).
-Saves clean plain-text lyrics under `lyrics/` so users can inspect/edit them
-and feed them directly into `--lyrics-file`.
+Saves clean plain-text lyrics inside `outputs/<Artist - Song>/lyrics.txt` so users
+can inspect/edit them and feed them directly into `--lyrics-file`.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from pathlib import Path
 LRCLIB_BASE = "https://lrclib.net/api"
 USER_AGENT = "vamp/0.1.0 (https://github.com/local/vamp)"
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_LYRICS_DIR = PROJECT_ROOT / "lyrics"
+DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "outputs"
 
 # Noise tags commonly appended to YouTube titles/filenames.
 _NOISE_BRACKET_RE = re.compile(
@@ -257,8 +257,10 @@ def fetch_lyrics(
     if output_path is not None:
         out_txt = Path(output_path).expanduser().resolve()
     else:
-        DEFAULT_LYRICS_DIR.mkdir(parents=True, exist_ok=True)
-        out_txt = DEFAULT_LYRICS_DIR / f"{slugify(track)}.txt"
+        folder_name = f"{artist} - {track}" if artist and track else (track or artist or slugify("lyrics"))
+        safe_folder = re.sub(r'[\\/:*?"<>|｜¦⧸]+', "-", folder_name)
+        safe_folder = re.sub(r"\s+", " ", safe_folder).strip(" .-") or "song"
+        out_txt = DEFAULT_OUTPUT_DIR / safe_folder / "lyrics.txt"
 
     out_lrc = out_txt.with_suffix(".lrc")
 

@@ -354,11 +354,16 @@ def run_pipeline(
             lyrics_args.extend(["--language", language])
         _run_stage(lyrics_args)
 
-    # 6. Auto-fetch clean lyrics from LRCLIB (optional, graceful fallback).
+    # 6. Auto-fetch clean lyrics from LRCLIB into song_dir/lyrics.txt (optional, graceful fallback).
     resolved_lyrics_file: Path | None = lyrics_file.expanduser().resolve() if lyrics_file else None
     if resolved_lyrics_file is None and auto_lyrics:
+        lyrics_txt = song_dir / "lyrics.txt"
         try:
-            fetched = fetch_lyrics(spotify_query or title or clean_stem, audio_path=audio_path)
+            fetched = fetch_lyrics(
+                spotify_query or title or clean_stem,
+                audio_path=audio_path,
+                output_path=lyrics_txt,
+            )
         except Exception as exc:  # noqa: BLE001
             print(f"Warning: LRCLIB lookup failed ({exc}); using WhisperX lyrics.", file=sys.stderr)
             fetched = None

@@ -223,7 +223,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     fetch = subparsers.add_parser(
         "fetch-lyrics",
-        help="Auto-fetch clean lyrics from LRCLIB into lyrics/<song>.txt.",
+        help="Auto-fetch clean lyrics from LRCLIB into outputs/<Artist - Song>/lyrics.txt.",
     )
     fetch.add_argument(
         "query",
@@ -244,7 +244,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--output",
         type=Path,
         default=None,
-        help="Output .txt path (default: lyrics/<slug>.txt).",
+        help="Output .txt path (default: outputs/<Artist - Song>/lyrics.txt).",
     )
     fetch.add_argument(
         "--save-lrc",
