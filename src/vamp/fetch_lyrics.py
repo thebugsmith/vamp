@@ -24,6 +24,10 @@ _NOISE_BRACKET_RE = re.compile(
     r"[\(\[](?:[^)\]]*(?:official|music\s*video|lyric|lyrical|audio|video|4k|hd|remaster|visualizer|mv|full\s*song|ft\.?|feat\.?)[^)\]]*)[\)\]]",
     re.IGNORECASE,
 )
+_NOISE_TRAILING_RE = re.compile(
+    r"(?:\s+(?:official(?:\s+(?:music|lyric|4k|hd))?\s+(?:video|audio)|lyric\s+video|music\s+video|visualizer|full\s+song|4k\s+(?:video|remaster)|remaster(?:ed)?(?:\s+\d{4})?|hd))+\s*$",
+    re.IGNORECASE,
+)
 _PIPE_SPLIT_RE = re.compile(r"[|｜¦]")
 _LRC_TAG_RE = re.compile(r"\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]\s*")
 _NON_SLUG_RE = re.compile(r"[^a-z0-9]+")
@@ -33,6 +37,13 @@ def slugify(text: str) -> str:
     """Turn a song title into a clean filename slug."""
     s = _NON_SLUG_RE.sub("_", text.lower()).strip("_")
     return s[:80] or "lyrics"
+
+
+def _strip_wrapping_quotes(text: str) -> str:
+    s = text.strip()
+    if len(s) >= 2 and s[0] in {"'", '"', "‘", "“"} and s[-1] in {"'", '"', "’", "”"}:
+        return s[1:-1].strip()
+    return s
 
 
 def parse_query_from_name(name: str) -> tuple[str | None, str]:
@@ -46,16 +57,17 @@ def parse_query_from_name(name: str) -> tuple[str | None, str]:
     # Keep the primary segment before YouTube metadata pipes (e.g. " | Director | Label").
     cleaned = _PIPE_SPLIT_RE.split(cleaned)[0]
     cleaned = _NOISE_BRACKET_RE.sub("", cleaned)
+    cleaned = _NOISE_TRAILING_RE.sub("", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" -–—")
 
     # Split "Artist - Title" (or "Title - Album - Artist" in Bollywood uploads).
-    parts = [p.strip() for p in re.split(r"\s+[-–—]\s+", cleaned) if p.strip()]
+    parts = [_strip_wrapping_quotes(p) for p in re.split(r"\s+[-–—]\s+", cleaned) if p.strip()]
     if len(parts) == 2:
         return parts[0], parts[1]
     if len(parts) >= 3:
         # e.g. "DILRUBA DILNASHEEN - Dilfek - Rito Riba" -> track=parts[0], artist=parts[-1]
         return parts[-1], parts[0]
-    return None, cleaned
+    return None, _strip_wrapping_quotes(cleaned)
 
 
 def _get_json(url: str, *, timeout: float = 15.0) -> object:

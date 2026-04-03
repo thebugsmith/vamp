@@ -339,22 +339,8 @@ def run_pipeline(
         print("[3/4] Detecting chords & beat-snapping...")
         _run_stage(["chords", str(inst_path), "--beats", str(beats_json), "-o", str(chords_json)])
 
-    # 5. WhisperX word timestamps.
-    if lyrics_json.is_file() and not force:
-        print(f"[cached] Lyrics timestamps: {lyrics_json}")
-    else:
-        print("[4/4] Transcribing & aligning vocals with WhisperX...")
-        lyrics_args = [
-            "lyrics", str(voc_path),
-            "-o", str(lyrics_json),
-            "--model", whisper_model,
-            "--compute-type", compute_type,
-        ]
-        if language:
-            lyrics_args.extend(["--language", language])
-        _run_stage(lyrics_args)
-
-    # 6. Auto-fetch clean lyrics from LRCLIB into song_dir/lyrics.txt (optional, graceful fallback).
+    # 5. Fetch clean lyrics from LRCLIB BEFORE WhisperX so script hints (e.g. Devanagari)
+    # prevent Whisper from auto-translating Hindi songs into English.
     resolved_lyrics_file: Path | None = lyrics_file.expanduser().resolve() if lyrics_file else None
     if resolved_lyrics_file is None and auto_lyrics:
         lyrics_txt = song_dir / "lyrics.txt"
@@ -373,6 +359,29 @@ def run_pipeline(
             print(f"[{status}] Lyrics: {resolved_lyrics_file}")
         else:
             print("Warning: No LRCLIB match found; using WhisperX lyrics.", file=sys.stderr)
+
+    effective_language = language
+    if effective_language is None and resolved_lyrics_file and resolved_lyrics_file.is_file():
+        from vamp.romanize import contains_devanagari
+
+        if contains_devanagari(resolved_lyrics_file.read_text(encoding="utf-8", errors="replace")):
+            effective_language = "hi"
+            print("[lyrics] Detected Devanagari lyrics; setting WhisperX language to 'hi'")
+
+    # 6. WhisperX word timestamps.
+    if lyrics_json.is_file() and not force:
+        print(f"[cached] Lyrics timestamps: {lyrics_json}")
+    else:
+        print("[4/4] Transcribing & aligning vocals with WhisperX...")
+        lyrics_args = [
+            "lyrics", str(voc_path),
+            "-o", str(lyrics_json),
+            "--model", whisper_model,
+            "--compute-type", compute_type,
+        ]
+        if effective_language:
+            lyrics_args.extend(["--language", effective_language])
+        _run_stage(lyrics_args)
 
     # 7. Merge into song.json (storing audio_path so `vamp view song.json` auto-loads it).
     from vamp.merge import format_chord_sheet, save_merged_song
