@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
 _REPEAT_COMBINING_RE = re.compile(r"([\u0900-\u0903\u093C\u094D])\1+")
@@ -104,6 +105,9 @@ def contains_devanagari(text: str) -> bool:
 
 def _romanize_word(word: str) -> str:
     """Transliterate a single Devanagari word with proper Hindi schwa deletion."""
+    # Decompose precomposed nukta code points (e.g. क़ U+0958 -> क + ़) so LRCLIB
+    # Hindi lyrics never leak raw Devanagari characters into Romanized output.
+    word = unicodedata.normalize("NFD", word)
     word = _REPEAT_COMBINING_RE.sub(r"\1", word)
 
     # Each unit: [kind, raw_char, roman_base, vowel, is_inherent_schwa, had_virama]
