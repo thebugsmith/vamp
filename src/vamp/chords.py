@@ -127,6 +127,51 @@ def snap_chords_to_beats(raw_chords: list[dict], beats: list[float]) -> list[dic
     return snapped
 
 
+def smooth_chord_flickers(
+    chords: list[dict],
+    *,
+    max_flicker_duration: float = 0.85,
+) -> list[dict]:
+    """Remove brief A-B-A chord flickers caused by distortion or power chords.
+
+    - Absorbs a short (< `max_flicker_duration`) segment sandwiched between
+      identical neighbors (`F - Fm - F` -> `F`).
+    - Merges adjacent identical chords after absorption.
+    """
+    if len(chords) < 3:
+        return [dict(c) for c in chords]
+
+    items = [dict(c) for c in chords]
+    changed = True
+    while changed and len(items) >= 3:
+        changed = False
+        new_items: list[dict] = []
+        i = 0
+        while i < len(items):
+            if (
+                0 < i < len(items) - 1
+                and items[i]["chord"] != "N"
+                and (float(items[i]["end"]) - float(items[i]["start"])) <= max_flicker_duration
+                and new_items
+                and new_items[-1]["chord"] == items[i + 1]["chord"]
+            ):
+                # Absorb A-B-A flicker into A.
+                new_items[-1]["end"] = items[i + 1]["end"]
+                i += 2
+                changed = True
+                continue
+            if new_items and new_items[-1]["chord"] == items[i]["chord"]:
+                new_items[-1]["end"] = items[i]["end"]
+                i += 1
+                changed = True
+                continue
+            new_items.append(items[i])
+            i += 1
+        items = new_items
+
+    return items
+
+
 def save_chords(
     audio_path: Path | str,
     output_path: Path | str,
@@ -148,7 +193,7 @@ def save_chords(
             raise FileNotFoundError(f"Beats JSON not found: {beats_file}")
         beats = [float(t) for t in json.loads(beats_file.read_text()).get("beats", [])]
 
-    chords = snap_chords_to_beats(raw, beats)
+    chords = smooth_chord_flickers(snap_chords_to_beats(raw, beats))
     data = {
         "audio_path": str(Path(audio_path).expanduser().resolve()),
         "chord_dict": chord_dict_name,

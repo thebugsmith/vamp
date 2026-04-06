@@ -51,8 +51,13 @@ def get_beats(
     )
 
 
-def estimate_bpm(beats: list[float]) -> float | None:
-    """Estimate median tempo (BPM) from beat timestamps."""
+def estimate_bpm(beats: list[float], downbeats: list[float] | None = None) -> float | None:
+    """Estimate musical tempo (BPM) from beat timestamps.
+
+    When Beat This! tracks rapid subdivisions of a compound-meter ballad (e.g.
+    6/8 or 3/4 where raw BPM > 145), fold by 3 (if bars have ~3 beats) or 2 so
+    the reported tempo reflects the felt pulse (e.g. ~71 BPM instead of 214 BPM).
+    """
     if len(beats) < 2:
         return None
     intervals = sorted(b - a for a, b in zip(beats, beats[1:]) if b > a)
@@ -64,7 +69,23 @@ def estimate_bpm(beats: list[float]) -> float | None:
         if len(intervals) % 2 == 1
         else (intervals[mid - 1] + intervals[mid]) / 2.0
     )
-    return round(60.0 / median, 2) if median > 0 else None
+    if median <= 0:
+        return None
+    raw_bpm = 60.0 / median
+    bpm = raw_bpm
+    if raw_bpm > 145.0:
+        beats_per_bar = 0.0
+        if downbeats and len(downbeats) >= 2:
+            bar_intervals = sorted(b - a for a, b in zip(downbeats, downbeats[1:]) if b > a)
+            if bar_intervals:
+                b_mid = len(bar_intervals) // 2
+                med_bar = bar_intervals[b_mid]
+                beats_per_bar = med_bar / median
+        if 2.6 <= beats_per_bar <= 3.4 or raw_bpm >= 195.0:
+            bpm = raw_bpm / 3.0
+        else:
+            bpm = raw_bpm / 2.0
+    return round(bpm, 2)
 
 
 def save_beats(
@@ -85,7 +106,7 @@ def save_beats(
     data = {
         "audio_path": str(Path(audio_path).expanduser().resolve()),
         "checkpoint": checkpoint_path,
-        "bpm": estimate_bpm(beats),
+        "bpm": estimate_bpm(beats, downbeats),
         "beats": beats,
         "downbeats": downbeats,
     }

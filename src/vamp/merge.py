@@ -49,22 +49,22 @@ OPEN_GUITAR_CHORDS: set[tuple[int, bool]] = {
 
 # Diatonic triad qualities per semitone degree offset.
 MAJOR_SCALE_TRIADS: tuple[tuple[int, bool, float], ...] = (
-    (0, False, 1.4),   # I   (tonic bonus)
+    (0, False, 1.55),  # I   (tonic bonus)
     (2, True, 1.0),    # ii
     (4, True, 0.9),    # iii
-    (5, False, 1.15),  # IV
-    (7, False, 1.25),  # V
+    (5, False, 1.05),  # IV
+    (7, False, 1.2),   # V
     (9, True, 1.0),    # vi
     (11, True, 0.6),   # vii°
 )
 MINOR_SCALE_TRIADS: tuple[tuple[int, bool, float], ...] = (
-    (0, True, 1.35),   # i   (tonic bonus)
+    (0, True, 1.5),    # i   (tonic bonus)
     (2, True, 0.6),    # ii°
-    (3, False, 1.0),   # III
-    (5, True, 1.15),   # iv
+    (3, False, 0.95),  # III
+    (5, True, 1.1),    # iv
     (7, True, 0.95),   # v
-    (7, False, 1.0),   # V   (harmonic minor dominant — slightly below major V)
-    (8, False, 1.0),   # VI
+    (7, False, 0.9),   # V   (harmonic minor dominant — modest so borrowed III doesn't hijack major)
+    (8, False, 0.95),  # VI
     (10, False, 0.95), # VII
 )
 
@@ -164,34 +164,46 @@ def _chord_key_emission(
     prev_chord_key: tuple[int, bool] | None,
     dur: float,
     key_state: tuple[int, str],
+    *,
+    is_first: bool = False,
+    is_last: bool = False,
+    is_dom7: bool = False,
 ) -> float:
-    """Score how well a chord (plus optional V->I cadence) fits a candidate key."""
+    """Score how well a chord (plus cadences and boundary tonic) fits a candidate key."""
     tonic, mode = key_state
     weight = _DIATONIC_WEIGHTS[key_state].get(chord_key, -0.35)
     score = dur * weight
 
-    # Reward authentic dominant-to-tonic cadences (V -> I / V -> i).
     tonic_pair = (tonic, mode == "minor")
     dom_pair = ((tonic + 7) % 12, False)
     if prev_chord_key == dom_pair and chord_key == tonic_pair:
-        score += dur * 0.9
-    elif prev_chord_key == ((tonic + 5) % 12, mode == "minor") and chord_key == tonic_pair:
+        # True V7 -> I is a much stronger cadence signal than bare I -> IV -> I loops.
+        score += dur * (0.95 if is_dom7 else 0.35)
+    elif mode == "major" and prev_chord_key in {((tonic + 5) % 12, False), ((tonic + 5) % 12, True)} and chord_key == tonic_pair:
+        # Plagal IV -> I or minor-plagal iv -> I cadence (e.g. Creep's Cm -> G).
+        score += dur * 0.5
+    elif mode == "minor" and prev_chord_key == ((tonic + 5) % 12, True) and chord_key == tonic_pair:
         score += dur * 0.35
+
+    if is_first and chord_key == tonic_pair:
+        score += 10.0
+    if is_last and chord_key == tonic_pair:
+        score += 10.0
     return score
 
 
 def detect_key_sections(
     chords: list[dict],
     *,
-    switch_penalty: float = 12.0,
-    min_section_duration: float = 12.0,
+    switch_penalty: float = 22.0,
+    min_section_duration: float = 16.0,
 ) -> list[dict]:
     """Detect the key across time using Viterbi decoding over all 24 keys.
 
     Sustained modulations (e.g. Eb major -> F major) produce multiple sections;
-    brief borrowed chords or secondary dominants are absorbed smoothly.
+    brief borrowed chords or relative-key flips are absorbed smoothly.
     """
-    events: list[tuple[float, float, tuple[int, bool]]] = []
+    events: list[tuple[float, float, tuple[int, bool], bool]] = []
     for seg in chords:
         parsed = parse_chord_label(seg["chord"])
         if parsed is None:
@@ -200,7 +212,9 @@ def detect_key_sections(
         end = float(seg["end"])
         if end <= start:
             continue
-        events.append((start, end, (parsed[0], _is_minor_quality(parsed[1]))))
+        quality = parsed[1].lower()
+        is_dom7 = quality == "7"
+        events.append((start, end, (parsed[0], _is_minor_quality(parsed[1])), is_dom7))
 
     if not events:
         return []
@@ -212,16 +226,18 @@ def detect_key_sections(
     # Initialize on the first chord.
     first_dur = events[0][1] - events[0][0]
     first_row = [
-        _chord_key_emission(events[0][2], None, first_dur, _ALL_KEYS[s])
+        _chord_key_emission(events[0][2], None, first_dur, _ALL_KEYS[s], is_first=True)
         for s in range(n_states)
     ]
     dp.append(first_row)
     backptr.append([-1] * n_states)
 
     # Forward pass.
+    last_idx = len(events) - 1
     for i in range(1, len(events)):
-        start, end, ck = events[i]
+        start, end, ck, _ = events[i]
         prev_ck = events[i - 1][2]
+        prev_dom7 = events[i - 1][3]
         dur = end - start
         prev_dp = dp[i - 1]
         best_prev_val = max(prev_dp)
@@ -238,7 +254,14 @@ def detect_key_sections(
             else:
                 prev_best = switch
                 bp = best_prev_idx
-            em = _chord_key_emission(ck, prev_ck, dur, _ALL_KEYS[s])
+            em = _chord_key_emission(
+                ck,
+                prev_ck,
+                dur,
+                _ALL_KEYS[s],
+                is_last=(i == last_idx),
+                is_dom7=prev_dom7,
+            )
             cur_row.append(prev_best + em)
             cur_bp.append(bp)
         dp.append(cur_row)
@@ -252,7 +275,7 @@ def detect_key_sections(
 
     # Group consecutive identical states into sections.
     raw_sections: list[dict] = []
-    for (start, end, _ck), s_idx in zip(events, states):
+    for (start, end, _ck, _d7), s_idx in zip(events, states):
         tonic, mode = _ALL_KEYS[s_idx]
         if raw_sections and raw_sections[-1]["_state"] == s_idx:
             raw_sections[-1]["end"] = round(end, 4)
@@ -382,8 +405,9 @@ def estimate_capo(chords: list[dict], *, max_fret: int = 7) -> dict:
             if ((pc - capo) % 12, is_min) in OPEN_GUITAR_CHORDS
         )
         ratio = open_dur / total_dur if total_dur else 0.0
-        # Slight preference for lower fret on near-ties (e.g. capo 0 vs capo 5).
-        adjusted = ratio - capo * 0.005
+        # Prefer lower frets so e.g. C major (Capo 0: C,F,G,Am = 75%) doesn't jump
+        # to Capo 5 (G,C,D,Em = 100%) just to avoid a single F chord.
+        adjusted = ratio - capo * 0.055
         scores[capo] = round(ratio, 3)
         if adjusted > best_score:
             best_score = adjusted
@@ -647,6 +671,12 @@ def merge_song_data(
     raw_snapped = chords_data.get("chords", [])
     key_sections = detect_key_sections(raw_snapped)
     key_info = estimate_key(raw_snapped)
+    if len(key_sections) == 1:
+        # Keep single-section summary strictly aligned with estimate_key().
+        key_sections[0]["key"] = key_info["key"]
+        key_sections[0]["tonic"] = key_info["tonic"]
+        key_sections[0]["mode"] = key_info["mode"]
+        key_sections[0]["use_flats"] = key_info["use_flats"]
     capo_info = estimate_capo(raw_snapped)
     use_flats = bool(key_info.get("use_flats", False))
 
