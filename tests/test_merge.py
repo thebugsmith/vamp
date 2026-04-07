@@ -97,9 +97,10 @@ class TestMerge(unittest.TestCase):
     def test_smooth_chord_flickers(self) -> None:
         from vamp.chords import smooth_chord_flickers
 
+        # Same-root distortion wobble collapses: F - Fm - F -> F.
         chords = [
             _chord(0.0, 2.0, "F:maj"),
-            _chord(2.0, 2.6, "F:min"),  # brief distortion flicker
+            _chord(2.0, 2.6, "F:min"),
             _chord(2.6, 4.0, "F:maj"),
             _chord(4.0, 6.0, "Bb:maj"),
         ]
@@ -107,6 +108,15 @@ class TestMerge(unittest.TestCase):
         self.assertEqual(len(smoothed), 2)
         self.assertEqual(smoothed[0]["chord"], "F:maj")
         self.assertAlmostEqual(smoothed[0]["end"], 4.0, places=2)
+
+        # Different-root 1-beat chord (e.g. Choo Lo's E - A - E) must NOT be erased.
+        choo_lo = [
+            _chord(0.0, 2.0, "E:maj/5"),
+            _chord(2.0, 2.8, "A:maj"),
+            _chord(2.8, 4.8, "E:maj/5"),
+        ]
+        kept = smooth_chord_flickers(choo_lo)
+        self.assertEqual([c["chord"] for c in kept], ["E:maj/5", "A:maj", "E:maj/5"])
 
     def test_edge_and_mid_line_chords_stay_on_lyric_line(self) -> None:
         chords = [

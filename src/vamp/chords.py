@@ -127,16 +127,21 @@ def snap_chords_to_beats(raw_chords: list[dict], beats: list[float]) -> list[dic
     return snapped
 
 
+def _chord_root(label: str) -> str:
+    return label.split("/", 1)[0].split(":", 1)[0]
+
+
 def smooth_chord_flickers(
     chords: list[dict],
     *,
     max_flicker_duration: float = 0.85,
 ) -> list[dict]:
-    """Remove brief A-B-A chord flickers caused by distortion or power chords.
+    """Remove brief same-root A-B-A chord flickers caused by distortion/power chords.
 
-    - Absorbs a short (< `max_flicker_duration`) segment sandwiched between
-      identical neighbors (`F - Fm - F` -> `F`).
-    - Merges adjacent identical chords after absorption.
+    Only absorbs a short (`<= max_flicker_duration`) segment sandwiched between
+    identical neighbors when the middle chord shares the SAME root (e.g.
+    `F:maj - F:min - F:maj` or `E:maj - E:maj/5 - E:maj`). Different-root 1-beat
+    changes like `E - A - E` (e.g. in *Choo Lo*) are real chords and are kept.
     """
     if len(chords) < 3:
         return [dict(c) for c in chords]
@@ -154,8 +159,9 @@ def smooth_chord_flickers(
                 and (float(items[i]["end"]) - float(items[i]["start"])) <= max_flicker_duration
                 and new_items
                 and new_items[-1]["chord"] == items[i + 1]["chord"]
+                and _chord_root(items[i]["chord"]) == _chord_root(new_items[-1]["chord"])
             ):
-                # Absorb A-B-A flicker into A.
+                # Absorb same-root A-B-A wobble into A.
                 new_items[-1]["end"] = items[i + 1]["end"]
                 i += 2
                 changed = True
