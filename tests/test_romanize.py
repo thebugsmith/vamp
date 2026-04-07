@@ -33,6 +33,13 @@ class TestRomanize(unittest.TestCase):
     def test_collapses_repeated_combining_marks(self) -> None:
         self.assertEqual(romanize_text("हुँँँँँँँँ"), "hun")
 
+    def test_precomposed_nukta_codepoints(self) -> None:
+        # U+095C (ड़), U+0958 (क़), U+095B (ज़) commonly appear in LRCLIB Hindi lyrics.
+        self.assertEqual(romanize_text("खड़ा"), "khara")
+        self.assertEqual(romanize_text("नज़रों"), "nazron")
+        self.assertEqual(romanize_text("इंतज़ार"), "intzaar")
+        self.assertEqual(romanize_text("बेक़रार"), "beqraar")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -33,6 +33,22 @@ class TestFetchAndPipeline(unittest.TestCase):
             parse_query_from_name("DILRUBA DILNASHEEN - Dilfek - Rito Riba ｜ Siddhant Kaushal.webm"),
             ("Rito Riba", "DILRUBA DILNASHEEN"),
         )
+        self.assertEqual(
+            parse_query_from_name("Vance Joy - 'Riptide' Official Video.webm"),
+            ("Vance Joy", "Riptide"),
+        )
+
+    def test_compound_meter_bpm_folding(self) -> None:
+        from vamp.beats import estimate_bpm
+
+        # 6/8 eighth-note pulse (~214 raw BPM, 3 beats per bar) folds to ~71 BPM.
+        beats = [i * 0.28 for i in range(60)]
+        downbeats = [i * 0.84 for i in range(20)]
+        self.assertAlmostEqual(estimate_bpm(beats, downbeats), 71.43, places=1)
+        # Standard 4/4 rock pulse (~94 BPM) stays unchanged.
+        rock_beats = [i * 0.64 for i in range(40)]
+        rock_downbeats = [i * 2.56 for i in range(10)]
+        self.assertAlmostEqual(estimate_bpm(rock_beats, rock_downbeats), 93.75, places=1)
 
     def test_spotify_parsing_and_playlist_rejection(self) -> None:
         self.assertEqual(
