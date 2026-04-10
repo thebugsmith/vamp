@@ -42,7 +42,8 @@ def build_parser() -> argparse.ArgumentParser:
             "                --title, --snap-window, --print-sheet, --capo, --no-romanize\n"
             "  analyze       -o JSON, --title, --whisper-model, --compute-type, --capo,\n"
             "                --language, --lyrics-file TXT, --auto-lyrics, --no-romanize\n"
-            "  view          SONG_JSON [AUDIO_FILE], --port, --host, --no-open"
+            "  view          SONG_JSON [AUDIO_FILE], --port, --host, --no-open\n"
+            "  serve         --host, --port, -o DIR, --samples-dir DIR"
         ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -389,6 +390,35 @@ def build_parser() -> argparse.ArgumentParser:
         help="Do not automatically open the browser tab.",
     )
 
+    serve = subparsers.add_parser(
+        "serve",
+        help="Start the local LAN API server (Starlette + Uvicorn) with a single-worker job queue.",
+    )
+    serve.add_argument(
+        "--host",
+        default="0.0.0.0",
+        help="Bind address (default: 0.0.0.0).",
+    )
+    serve.add_argument(
+        "--port",
+        type=int,
+        default=8765,
+        help="Port to serve on (default: 8765).",
+    )
+    serve.add_argument(
+        "-o",
+        "--output-dir",
+        type=Path,
+        default=DEFAULT_OUTPUT_DIR,
+        help=f"Directory containing analyzed song folders (default: {DEFAULT_OUTPUT_DIR}).",
+    )
+    serve.add_argument(
+        "--samples-dir",
+        type=Path,
+        default=PROJECT_ROOT / "samples",
+        help=f"Directory for downloaded/uploaded audio staging (default: {PROJECT_ROOT / 'samples'}).",
+    )
+
     run = subparsers.add_parser(
         "run",
         help="End-to-end: download (YouTube/Spotify URL) -> separate -> beats -> chords -> lyrics -> merge -> view.",
@@ -715,6 +745,21 @@ def main(argv: list[str] | None = None) -> int:
                 host=args.host,
                 port=args.port,
                 open_browser=not args.no_open,
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        return 0
+
+    if args.command == "serve":
+        from vamp.server import serve_api
+
+        try:
+            serve_api(
+                host=args.host,
+                port=args.port,
+                output_dir=args.output_dir,
+                samples_dir=args.samples_dir,
             )
         except Exception as exc:  # noqa: BLE001
             print(f"Error: {exc}", file=sys.stderr)

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 
 from vamp.fetch_lyrics import fetch_lyrics, parse_query_from_name
@@ -237,13 +238,23 @@ def run_pipeline(
     port: int = 8765,
     force: bool = False,
     keep_stems: bool = False,
+    progress_cb: Callable[[str, int, str], None] | None = None,
 ) -> Path:
     """Run download (optional) -> separate -> beats -> chords -> lyrics -> merge -> view.
 
     Each heavy ML stage runs in its own subprocess so Linux reclaims 100% of RAM
     and CUDA context between stages. Existing cached outputs are reused unless
     `force=True`.
+
+    Optional `progress_cb(stage, progress_pct, message)` receives real stage
+    transitions: downloading (10), separating (25), beats (50), chords (70),
+    lyrics (85), merging (95).
     """
+
+    def _report(stage: str, progress: int, message: str) -> None:
+        if progress_cb is not None:
+            progress_cb(stage, progress, message)
+
     output_dir = output_dir.expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -253,6 +264,7 @@ def run_pipeline(
     resolved_track: str | None = None
 
     if parse_spotify_track_id(target) or _SPOTIFY_NON_TRACK_RE.search(target):
+        _report("downloading", 10, "Resolving Spotify track metadata and downloading audio")
         resolved_artist, resolved_track = resolve_spotify_track(target)
         spotify_query = f"{resolved_artist} - {resolved_track}" if resolved_artist else resolved_track
         print(f"[spotify] Resolved track: {spotify_query}")
@@ -265,11 +277,13 @@ def run_pipeline(
         )
         audio_path = download_youtube_audio(search_target, samples_dir=samples_dir, overwrite=force)
     elif is_url(target):
+        _report("downloading", 10, "Downloading audio")
         audio_path = download_youtube_audio(target, samples_dir=samples_dir, overwrite=force)
     else:
         audio_path = Path(target).expanduser().resolve()
         if not audio_path.is_file():
             raise FileNotFoundError(f"Audio file not found: {audio_path}")
+        _report("downloading", 10, f"Using local audio: {audio_path.name}")
 
     # Build a clean per-song directory: outputs/<Artist - Song>/
     clean_stem = audio_path.stem
@@ -299,14 +313,17 @@ def run_pipeline(
 
     if not needs_ml:
         print("[cached] Skipping separation (beats, chords, and lyrics JSON already exist)")
+        _report("separating", 25, "Using cached analysis (skipping separation)")
     else:
         cached_stems = None if force else _find_cached_stems(song_dir, audio_path, model_filename)
         if cached_stems is not None:
             inst_path, voc_path = cached_stems
             created_or_found_stems = True
             print(f"[cached] Stems: {inst_path.name}, {voc_path.name}")
+            _report("separating", 25, "Using cached separated stems")
         else:
             print(f"[1/4] Separating audio: {audio_path.name}")
+            _report("separating", 25, f"Separating audio: {audio_path.name}")
             _run_stage([
                 "separate", str(audio_path),
                 "-o", str(song_dir),
@@ -328,19 +345,24 @@ def run_pipeline(
     # 3. Beats.
     if beats_json.is_file() and not force:
         print(f"[cached] Beats: {beats_json}")
+        _report("beats", 50, "Using cached beats")
     else:
         print("[2/4] Extracting beats & downbeats...")
+        _report("beats", 50, "Extracting beats & downbeats")
         _run_stage(["beats", str(inst_path), "-o", str(beats_json)])
 
     # 4. Chords (beat-snapped).
     if chords_json.is_file() and not force:
         print(f"[cached] Chords: {chords_json}")
+        _report("chords", 70, "Using cached chords")
     else:
         print("[3/4] Detecting chords & beat-snapping...")
+        _report("chords", 70, "Detecting chords & beat-snapping")
         _run_stage(["chords", str(inst_path), "--beats", str(beats_json), "-o", str(chords_json)])
 
     # 5. Fetch clean lyrics from LRCLIB BEFORE WhisperX so script hints (e.g. Devanagari)
     # prevent Whisper from auto-translating Hindi songs into English.
+    _report("lyrics", 85, "Fetching and aligning lyrics")
     resolved_lyrics_file: Path | None = lyrics_file.expanduser().resolve() if lyrics_file else None
     if resolved_lyrics_file is None and auto_lyrics:
         lyrics_txt = song_dir / "lyrics.txt"
@@ -373,6 +395,7 @@ def run_pipeline(
         print(f"[cached] Lyrics timestamps: {lyrics_json}")
     else:
         print("[4/4] Transcribing & aligning vocals with WhisperX...")
+        _report("lyrics", 85, "Transcribing & aligning vocals with WhisperX")
         lyrics_args = [
             "lyrics", str(voc_path),
             "-o", str(lyrics_json),
@@ -384,6 +407,7 @@ def run_pipeline(
         _run_stage(lyrics_args)
 
     # 7. Merge into song.json (storing audio_path so `vamp view song.json` auto-loads it).
+    _report("merging", 95, "Merging beats, chords, and lyrics into song.json")
     from vamp.merge import format_chord_sheet, save_merged_song
 
     display_title = title or folder_track

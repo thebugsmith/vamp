@@ -9,6 +9,10 @@ dependencies = [
     "librosa>=0.10,<1.0",
     "lv-chordia",
     "nvidia-curand",
+    "python-multipart>=0.0.37",
+    "starlette>=1.11.2",
+    "uvicorn>=0.58.0",
+    "zeroconf>=0.154.1",
 ]
 
 [project.scripts]
