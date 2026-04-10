@@ -1,0 +1,212 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:chordi/models/song_overrides.dart';
+import 'package:chordi/services/laptop_api_service.dart';
+import 'package:chordi/services/local_library_service.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+
+void main() {
+  group('LocalLibraryService', () {
+    late Directory tempRoot;
+    late LocalLibraryService service;
+
+    setUp(() async {
+      tempRoot = await Directory.systemTemp.createTemp('chordi_lib_test_');
+      service = const LocalLibraryService();
+    });
+
+    tearDown(() async {
+      if (await tempRoot.exists()) {
+        await tempRoot.delete(recursive: true);
+      }
+    });
+
+    test('sanitizeSlug preserves readable artist-title names and blocks traversal', () {
+      expect(service.sanitizeSlug('Gigi Perez - Sailor Song'), 'Gigi Perez - Sailor Song');
+      expect(service.sanitizeSlug('../../etc/passwd'), 'etc passwd');
+      expect(service.sanitizeSlug('   '), 'song');
+      expect(service.sanitizeSlug('..'), 'song');
+      expect(service.sanitizeSlug('Track: #1?'), 'Track_ _1');
+    });
+
+    test('saveBundle, scanSongs, saveOverrides, loadChart and deleteSong work end to end', () async {
+      final srcAudio = File(p.join(tempRoot.path, 'source.mp3'));
+      await srcAudio.writeAsBytes([1, 2, 3, 4]);
+
+      final sampleSongJson = <String, dynamic>{
+        'title': 'Sailor Song',
+        'bpm': 94.0,
+        'key': 'B major',
+        'capo': 4,
+        'beats': [0.5, 1.1, 1.7],
+        'chords': [
+          {
+            'id': 0,
+            'start': 0.5,
+            'end': 4.5,
+            'chord': 'E:maj',
+            'display': 'E',
+          },
+        ],
+        'lines': [
+          {
+            'type': 'lyric',
+            'start': 0.5,
+            'end': 4.5,
+            'text': 'Hello ocean',
+            'words': [
+              {'word': 'Hello', 'start': 0.5, 'end': 1.2, 'chord_ids': [0]},
+              {'word': 'ocean', 'start': 1.2, 'end': 2.0},
+            ],
+          },
+        ],
+      };
+
+      final saved = await service.saveBundle(
+        slug: 'Gigi Perez - Sailor Song',
+        songJson: sampleSongJson,
+        sourceAudioPath: srcAudio.path,
+        coverBytes: [255, 216, 255, 224],
+        customRootPath: tempRoot.path,
+      );
+
+      expect(saved.slug, 'Gigi Perez - Sailor Song');
+      expect(saved.title, 'Sailor Song');
+      // Artist falls back to splitting folder name on ' - '.
+      expect(saved.artist, 'Gigi Perez');
+      expect(saved.keyLabel, 'B major');
+      expect(saved.bpm, 94.0);
+      expect(saved.suggestedCapo, 4);
+      expect(saved.durationHint, 4.5);
+      expect(saved.hasAudio, isTrue);
+      expect(p.basename(saved.audioPath!), 'audio.mp3');
+      expect(saved.hasCover, isTrue);
+
+      // Verify full chart loading.
+      final chart = await service.loadChart(saved.chartPath);
+      expect(chart.title, 'Sailor Song');
+      expect(chart.chords.single.chord, 'E:maj');
+
+      // Save overrides atomically and verify re-scan picks them up.
+      const overrides = SongOverrides(
+        favorite: true,
+        capo: 2,
+        transpose: -2,
+        speed: 0.85,
+        latencyMs: 35,
+      );
+      await service.saveOverrides(saved.directoryPath, overrides);
+
+      // Also add a stem file and a malformed directory to verify filtering/resilience.
+      await File(p.join(saved.directoryPath, 'instrumental.wav'))
+          .writeAsBytes([0, 0]);
+      final badDir = Directory(p.join(tempRoot.path, 'Broken Song'));
+      await badDir.create();
+      await File(p.join(badDir.path, 'song.json')).writeAsString('{not json');
+
+      final scanned = await service.scanSongs(customPath: tempRoot.path);
+      expect(scanned.length, 1);
+      final song = scanned.single;
+      expect(song.isFavorite, isTrue);
+      expect(song.effectiveCapo, 2);
+      expect(song.overrides.transpose, -2);
+      expect(song.overrides.speed, 0.85);
+      expect(song.overrides.latencyMs, 35);
+      expect(p.basename(song.audioPath!), 'audio.mp3');
+
+      // Delete removes the bundle folder cleanly.
+      await service.deleteSong(song.directoryPath);
+      expect(await Directory(song.directoryPath).exists(), isFalse);
+      final afterDelete = await service.scanSongs(customPath: tempRoot.path);
+      expect(afterDelete, isEmpty);
+    });
+
+    test('saveBundle calls downloadAudio when sourceAudioPath is absent', () async {
+      String? downloadedTarget;
+      final saved = await service.saveBundle(
+        slug: 'Remote - Track',
+        songJson: {'title': 'Track', 'key': 'C major'},
+        audioFilename: 'remote_track.opus',
+        downloadAudio: (targetPath) async {
+          downloadedTarget = targetPath;
+          await File(targetPath).writeAsBytes([9, 8, 7]);
+        },
+        customRootPath: tempRoot.path,
+      );
+
+      expect(downloadedTarget, isNotNull);
+      expect(p.extension(downloadedTarget!), '.opus');
+      expect(saved.hasAudio, isTrue);
+      expect(p.basename(saved.audioPath!), 'audio.opus');
+    });
+
+    test('scanSongs handles corrupt overrides.json without failing', () async {
+      final songDir = Directory(p.join(tempRoot.path, 'Artist - Song'));
+      await songDir.create();
+      await File(p.join(songDir.path, 'chart.json')).writeAsString(
+        jsonEncode({'title': 'Fallback Chart', 'key': 'G major'}),
+      );
+      await File(p.join(songDir.path, 'overrides.json')).writeAsString('{{{');
+
+      final songs = await service.scanSongs(customPath: tempRoot.path);
+      expect(songs.length, 1);
+      expect(songs.single.title, 'Fallback Chart');
+      expect(songs.single.overrides, SongOverrides.empty);
+    });
+  });
+
+  group('LaptopApiService helpers', () {
+    test('normalizeBaseUrl adds http scheme and strips trailing slashes', () {
+      expect(
+        LaptopApiService.normalizeBaseUrl('192.168.1.10:8765/'),
+        'http://192.168.1.10:8765',
+      );
+      expect(
+        LaptopApiService.normalizeBaseUrl('https://vamp.local:8443///'),
+        'https://vamp.local:8443',
+      );
+      expect(LaptopApiService.normalizeBaseUrl('  '), '');
+    });
+
+    test('parseSseStream handles split chunks, keepalives and stops at done', () async {
+      final controller = StreamController<List<int>>();
+      final eventsFuture = LaptopApiService.parseSseStream(controller.stream).toList();
+
+      controller.add(utf8.encode(': keepalive\n\n'));
+      controller.add(utf8.encode('data: {"job_id":"abc","stage":"sep'));
+      controller.add(utf8.encode('arate","progress":35,"message":"Separating stems"}\n\n'));
+      controller.add(utf8.encode('data: invalid-json\n\n'));
+      controller.add(utf8.encode('data: {"stage":"chords","pct":70,"message":"Detecting chords"}\n\n'));
+      controller.add(utf8.encode('data: {"stage":"done","progress":100,"message":"Ready","slug":"Artist - Song"}\n\n'));
+      controller.add(utf8.encode('data: {"stage":"after","progress":100,"message":"Ignored"}\n\n'));
+      await controller.close();
+
+      final events = await eventsFuture;
+      expect(events.length, 3);
+      expect(events[0].stage, 'separate');
+      expect(events[0].pct, 35);
+      expect(events[0].progress, 35);
+      expect(events[0].jobId, 'abc');
+
+      expect(events[1].stage, 'chords');
+      expect(events[1].pct, 70);
+
+      expect(events[2].isDone, isTrue);
+      expect(events[2].slug, 'Artist - Song');
+    });
+
+    test('parseSseStream stops on error events', () async {
+      final bytes = utf8.encode(
+        'data: {"stage":"error","progress":40,"message":"Boom","error":"Boom"}\n\n'
+        'data: {"stage":"done","progress":100,"message":"Should not appear"}\n\n',
+      );
+      final events = await LaptopApiService.parseSseStream(Stream.value(bytes)).toList();
+      expect(events.length, 1);
+      expect(events.single.isError, isTrue);
+      expect(events.single.error, 'Boom');
+    });
+  });
+}

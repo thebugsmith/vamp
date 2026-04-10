@@ -1,0 +1,388 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:chordi/models/app_settings.dart';
+import 'package:chordi/models/library_song.dart';
+import 'package:chordi/music/chord_voicings.dart';
+import 'package:chordi/screens/player_screen.dart';
+import 'package:chordi/services/audio_controller.dart';
+import 'package:chordi/state/providers.dart';
+import 'package:chordi/theme/app_theme.dart';
+import 'package:chordi/widgets/chord_timeline_rail.dart';
+import 'package:chordi/widgets/fretboard_painter.dart';
+import 'package:chordi/widgets/telemetry_sheets.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _FakeAudioController implements ChordiAudioController {
+  @override
+  final ValueNotifier<double> positionSeconds = ValueNotifier<double>(0.0);
+
+  @override
+  final ValueNotifier<double> durationSeconds = ValueNotifier<double>(0.0);
+
+  @override
+  final ValueNotifier<bool> isPlaying = ValueNotifier<bool>(false);
+
+  @override
+  final ValueNotifier<double> speed = ValueNotifier<double>(1.0);
+
+  @override
+  final ValueNotifier<int> latencyMs = ValueNotifier<int>(0);
+
+  @override
+  final ValueNotifier<double?> loopStart = ValueNotifier<double?>(null);
+
+  @override
+  final ValueNotifier<double?> loopEnd = ValueNotifier<double?>(null);
+
+  @override
+  final ValueNotifier<String?> errorMessage = ValueNotifier<String?>(null);
+
+  @override
+  final ValueNotifier<double> effectivePositionSecondsNotifier =
+      ValueNotifier<double>(0.0);
+
+  ChordVoicing? lastPreviewedVoicing;
+  double? lastSeekSeconds;
+
+  @override
+  double get effectivePositionSeconds =>
+      (positionSeconds.value + latencyMs.value / 1000.0).clamp(0.0, 9999.0);
+
+  @override
+  Future<void> loadFile(
+    String audioPath, {
+    double? initialSpeed,
+    int? initialLatencyMs,
+  }) async {
+    if (initialSpeed != null) speed.value = initialSpeed;
+    if (initialLatencyMs != null) latencyMs.value = initialLatencyMs;
+  }
+
+  @override
+  Future<void> play() async => isPlaying.value = true;
+
+  @override
+  Future<void> pause() async => isPlaying.value = false;
+
+  @override
+  Future<void> togglePlayPause() async => isPlaying.value = !isPlaying.value;
+
+  @override
+  Future<void> seekTo(
+    double seconds, {
+    bool withPreRoll = false,
+    double? bpm,
+  }) async {
+    var target = seconds;
+    if (withPreRoll) {
+      final safeBpm = (bpm != null && bpm > 0) ? bpm : 100.0;
+      target -= 4.0 * 60.0 / safeBpm;
+    }
+    if (target < 0) target = 0;
+    lastSeekSeconds = target;
+    positionSeconds.value = target;
+    effectivePositionSecondsNotifier.value = effectivePositionSeconds;
+  }
+
+  @override
+  Future<void> skipBy(double deltaSeconds) =>
+      seekTo(positionSeconds.value + deltaSeconds);
+
+  @override
+  Future<void> setSpeed(double newSpeed) async {
+    speed.value = newSpeed.clamp(0.5, 1.5);
+  }
+
+  @override
+  void setLatencyMs(int ms) {
+    latencyMs.value = ms.clamp(-500, 500);
+    effectivePositionSecondsNotifier.value = effectivePositionSeconds;
+  }
+
+  @override
+  void setLoopRange(double? start, double? end) {
+    if (start != null && end != null && end > start) {
+      loopStart.value = start;
+      loopEnd.value = end;
+    } else {
+      clearLoop();
+    }
+  }
+
+  @override
+  void clearLoop() {
+    loopStart.value = null;
+    loopEnd.value = null;
+  }
+
+  @override
+  Future<void> playChordVoicing(
+    ChordVoicing voicing, {
+    InstrumentType instrument = InstrumentType.guitar,
+  }) async {
+    lastPreviewedVoicing = voicing;
+  }
+
+  @override
+  Future<void> dispose() async {
+    positionSeconds.dispose();
+    durationSeconds.dispose();
+    isPlaying.dispose();
+    speed.dispose();
+    latencyMs.dispose();
+    loopStart.dispose();
+    loopEnd.dispose();
+    errorMessage.dispose();
+    effectivePositionSecondsNotifier.dispose();
+  }
+}
+
+void main() {
+  late Directory tempRoot;
+  late Directory songDir;
+  late File chartFile;
+  late LibrarySong sampleSong;
+
+  setUp(() async {
+    tempRoot = await Directory.systemTemp.createTemp('chordi_player_test_');
+    songDir = Directory(p.join(tempRoot.path, 'Test Artist - Test Song'));
+    await songDir.create(recursive: true);
+
+    final chartMap = <String, dynamic>{
+      'title': 'Test Song',
+      'artist': 'Test Artist',
+      'bpm': 120.0,
+      'key': 'G major',
+      'key_confidence': 0.92,
+      'capo': 0,
+      'key_sections': [
+        {'start': 0.0, 'end': 8.0, 'key': 'G major', 'use_flats': false},
+        {'start': 8.0, 'end': 16.0, 'key': 'A major', 'use_flats': false},
+      ],
+      'beats': List<double>.generate(33, (i) => i * 0.5),
+      'downbeats': [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0],
+      'chords': [
+        {'id': 0, 'start': 0.0, 'end': 4.0, 'chord': 'G:maj', 'display': 'G'},
+        {'id': 1, 'start': 4.0, 'end': 8.0, 'chord': 'E:min', 'display': 'Em'},
+        {'id': 2, 'start': 8.0, 'end': 12.0, 'chord': 'A:maj', 'display': 'A'},
+        {'id': 3, 'start': 12.0, 'end': 16.0, 'chord': 'D:maj', 'display': 'D'},
+      ],
+      'lines': [
+        {
+          'type': 'instrumental',
+          'section': 'Intro',
+          'start': 0.0,
+          'end': 4.0,
+          'chords': [
+            {
+              'chord_id': 0,
+              'start': 0.0,
+              'end': 4.0,
+              'chord': 'G:maj',
+              'display': 'G',
+            },
+          ],
+        },
+        {
+          'type': 'lyric',
+          'section': 'Verse',
+          'start': 4.0,
+          'end': 8.0,
+          'text': 'Walk down the quiet road',
+          'words': [
+            {'word': 'Walk', 'start': 4.0, 'end': 5.0, 'chord_ids': [1]},
+            {'word': 'down', 'start': 5.0, 'end': 6.0},
+            {'word': 'the', 'start': 6.0, 'end': 6.5},
+            {'word': 'quiet', 'start': 6.5, 'end': 7.2},
+            {'word': 'road', 'start': 7.2, 'end': 8.0},
+          ],
+        },
+        {
+          'type': 'lyric',
+          'section': 'Chorus',
+          'start': 8.0,
+          'end': 16.0,
+          'text': 'Bright lights rise above',
+          'words': [
+            {'word': 'Bright', 'start': 8.0, 'end': 10.0, 'chord_ids': [2]},
+            {'word': 'lights', 'start': 10.0, 'end': 12.0},
+            {'word': 'rise', 'start': 12.0, 'end': 14.0, 'chord_ids': [3]},
+            {'word': 'above', 'start': 14.0, 'end': 16.0},
+          ],
+        },
+      ],
+    };
+
+    chartFile = File(p.join(songDir.path, 'song.json'));
+    await chartFile.writeAsString(jsonEncode(chartMap));
+
+    sampleSong = LibrarySong(
+      slug: 'Test Artist - Test Song',
+      directoryPath: songDir.path,
+      chartPath: chartFile.path,
+      title: 'Test Song',
+      artist: 'Test Artist',
+      keyLabel: 'G major',
+      bpm: 120.0,
+      suggestedCapo: 0,
+      durationHint: 16.0,
+      modifiedAt: DateTime.utc(2026, 1, 1),
+    );
+  });
+
+  tearDown(() async {
+    if (await tempRoot.exists()) {
+      await tempRoot.delete(recursive: true);
+    }
+  });
+
+  Future<SharedPreferences> createPrefs({bool isDarkMode = true}) async {
+    SharedPreferences.setMockInitialValues({
+      appSettingsPrefsKey: jsonEncode({
+        'is_dark_mode': isDarkMode,
+        'custom_folder_path': tempRoot.path,
+      }),
+    });
+    return SharedPreferences.getInstance();
+  }
+
+  testWidgets('PlayerScreen renders telemetry strip, dock, lyrics and toggles modes',
+      (tester) async {
+    final prefs = await createPrefs(isDarkMode: true);
+    final fakeAudio = _FakeAudioController();
+    addTearDown(fakeAudio.dispose);
+
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          home: PlayerScreen(
+            song: sampleSong,
+            audioController: fakeAudio,
+          ),
+        ),
+      ),
+    );
+
+    for (var i = 0; i < 20 && find.text('KEY G').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+
+    // Top bar and no-audio notice.
+    expect(find.text('Test Song'), findsOneWidget);
+    expect(find.text('Test Artist'), findsOneWidget);
+    expect(find.text('No audio file - chart view only'), findsOneWidget);
+
+    // Telemetry strip segments.
+    expect(find.text('KEY G'), findsOneWidget);
+    expect(find.text('CAPO 0'), findsOneWidget);
+    expect(find.text('120 BPM'), findsOneWidget);
+    expect(find.text('4/4'), findsOneWidget);
+    expect(find.text('1.00x'), findsWidgets);
+    expect(find.text('STRUM'), findsOneWidget);
+
+    // Default split dock renders both FretboardDiagram and ChordTimelineRail.
+    expect(find.byType(FretboardDiagram), findsOneWidget);
+    expect(find.byType(ChordTimelineRail), findsOneWidget);
+
+    // Lyrics, section headers, instrumental tag, and key change banner.
+    expect(find.text('INTRO'), findsOneWidget);
+    expect(find.text('INST'), findsOneWidget);
+    expect(find.text('VERSE'), findsOneWidget);
+    expect(find.text('Walk'), findsOneWidget);
+    expect(find.text('CHORUS'), findsOneWidget);
+    expect(find.text('KEY CHANGE: A major'), findsOneWidget);
+
+    // Toggle inline strumming bar.
+    await tester.ensureVisible(find.text('STRUM'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('STRUM'));
+    await tester.pumpAndSettle();
+    expect(find.byType(StrummingOverlayBar), findsOneWidget);
+
+    // Advance playback position and confirm active state updates cleanly.
+    fakeAudio.positionSeconds.value = 4.2;
+    fakeAudio.effectivePositionSecondsNotifier.value = 4.2;
+    await tester.pump();
+
+    // Toggle view mode: Split -> All Chords.
+    await tester.tap(find.byKey(const ValueKey('chord_view_mode_toggle')));
+    await tester.pumpAndSettle();
+    expect(find.text('ALL CHORDS (4)'), findsOneWidget);
+    expect(find.byType(FretboardDiagram), findsNWidgets(4));
+
+    // Toggle view mode: All Chords -> Fullscreen.
+    await tester.tap(find.byKey(const ValueKey('chord_view_mode_toggle')));
+    await tester.pumpAndSettle();
+    expect(find.text('CHORD FOCUS'), findsOneWidget);
+    expect(find.text('Play'), findsOneWidget);
+    expect(find.text('NEXT A'), findsOneWidget);
+    expect(find.byType(ChordTimelineRail), findsOneWidget);
+
+    // Preview button calls audio controller.
+    await tester.tap(find.text('Play'));
+    await tester.pump();
+    expect(fakeAudio.lastPreviewedVoicing, isNotNull);
+
+    // Toggle view mode: Fullscreen -> Split.
+    await tester.tap(find.byKey(const ValueKey('chord_view_mode_toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byType(FretboardDiagram), findsOneWidget);
+    expect(find.byType(ChordTimelineRail), findsOneWidget);
+
+    // Long-press a lyric line to start A-B loop, then clear it.
+    await tester.longPress(find.text('Walk'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Loop A:'), findsOneWidget);
+    await tester.tap(find.text('Clear'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Loop A:'), findsNothing);
+
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('PlayerScreen renders cleanly at narrow 320px width in light mode',
+      (tester) async {
+    final prefs = await createPrefs(isDarkMode: false);
+    final fakeAudio = _FakeAudioController();
+    addTearDown(fakeAudio.dispose);
+
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: PlayerScreen(
+            song: sampleSong,
+            audioController: fakeAudio,
+          ),
+        ),
+      ),
+    );
+
+    for (var i = 0; i < 20 && find.text('KEY G').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+
+    expect(find.text('KEY G'), findsOneWidget);
+    expect(find.byType(FretboardDiagram), findsOneWidget);
+    expect(find.byType(ChordTimelineRail), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
