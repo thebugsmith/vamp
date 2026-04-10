@@ -216,6 +216,7 @@ def _match_line_local(
     w_start_idx: int,
     w_end_time: float,
     min_match_chars: int = 2,
+    min_coverage: float = 0.45,
 ) -> list[tuple[float, float] | None] | None:
     """Re-align a single line against a tight forward WhisperX word window."""
     u_stream, u_spans = _build_char_stream([w["key"] for w in line_words])
@@ -243,7 +244,7 @@ def _match_line_local(
         max_time_jump=2.5,
     )
     cov = sum(b.size for b in clustered) / max(1, len(u_stream))
-    if cov < 0.35 or not clustered:
+    if cov < min_coverage or not clustered:
         return None
 
     hits: list[list[tuple[float, float]]] = [[] for _ in line_words]
@@ -373,7 +374,7 @@ def align_lyrics_to_whisper(
         if not line_hits:
             if repair_next_after is not None:
                 w_start_idx = next(
-                    (idx for idx, w in enumerate(whisper_words) if w["end"] >= repair_next_after),
+                    (idx for idx, w in enumerate(whisper_words) if w["start"] >= repair_next_after - 0.05),
                     len(whisper_words),
                 )
                 local_times = _match_line_local(
@@ -381,6 +382,7 @@ def align_lyrics_to_whisper(
                     whisper_words,
                     w_start_idx=w_start_idx,
                     w_end_time=repair_next_after + max_reasonable,
+                    min_coverage=0.55,
                 )
                 if local_times is not None:
                     for offset, lt in enumerate(local_times):
@@ -391,6 +393,9 @@ def align_lyrics_to_whisper(
                     if new_ends:
                         repair_next_after = max(new_ends)
                         prev_line_end = max(prev_line_end, repair_next_after)
+                        continue
+                # Stop propagating repair mode once a line fails to match strongly.
+                repair_next_after = None
             continue
 
         cur_start = line_hits[0][0]
@@ -409,7 +414,7 @@ def align_lyrics_to_whisper(
         if jumped_forward and not pushed_late and not went_backward and not needs_tighten:
             # Check if this line actually appears earlier in the skipped gap.
             w_gap_start = next(
-                (idx for idx, w in enumerate(whisper_words) if w["end"] >= prev_line_end),
+                (idx for idx, w in enumerate(whisper_words) if w["start"] >= prev_line_end - 0.05),
                 len(whisper_words),
             )
             earlier_times = _match_line_local(
@@ -438,7 +443,7 @@ def align_lyrics_to_whisper(
             else (repair_next_after if pushed_late and repair_next_after is not None else cur_start - 0.1)
         )
         w_start_idx = next(
-            (idx for idx, w in enumerate(whisper_words) if w["end"] >= search_from_t),
+            (idx for idx, w in enumerate(whisper_words) if w["start"] >= search_from_t - 0.05),
             len(whisper_words),
         )
         local_times = _match_line_local(
@@ -459,6 +464,24 @@ def align_lyrics_to_whisper(
                 continue
         prev_line_end = max(prev_line_end, cur_end)
         repair_next_after = None
+
+    # Final safety pass: ensure anchored word timestamps are strictly non-decreasing
+    # so a repeated syllable (e.g. 'bas yun hi') never jumps backward onto the
+    # previous line's ending word.
+    mono_floor = 0.0
+    for ui, wt in enumerate(word_times):
+        if wt is None:
+            continue
+        t0, t1 = wt
+        if t0 < mono_floor:
+            if t1 > mono_floor + 0.05:
+                word_times[ui] = (mono_floor, t1)
+                mono_floor = mono_floor
+            else:
+                word_times[ui] = None
+                matched_times[ui] = []
+        else:
+            mono_floor = t0
 
     # Interpolate unanchored words linearly between nearest anchored neighbors.
     global_start = whisper_words[0]["start"]
@@ -536,17 +559,22 @@ def align_lyrics_to_whisper(
                 word_times[last_a + 1 + k] = (last_t + k * step, last_t + (k + 1) * step)
 
     # Assemble WhisperX-compatible segments preserving user line breaks & sections.
+    # Enforce monotonic timestamps on final word list too (including interpolated gaps).
     segments: list[dict] = []
     u_cursor = 0
+    final_floor = 0.0
     for line in parsed_lines:
         words_out: list[dict] = []
         for token in line["words"]:
             t0, t1 = word_times[u_cursor]  # type: ignore[misc]
+            t0 = max(final_floor, float(t0))
+            t1 = max(t0 + 0.05, float(t1))
+            final_floor = t0
             words_out.append(
                 {
                     "word": token,
-                    "start": round(float(t0), 4),
-                    "end": round(float(t1), 4),
+                    "start": round(t0, 4),
+                    "end": round(t1, 4),
                     "anchored": bool(matched_times[u_cursor]),
                 }
             )

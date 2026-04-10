@@ -525,13 +525,20 @@ def anchor_chords_to_lyrics(
         label = str(seg["chord"])
         if skip_no_chord and label == "N":
             continue
+        display = format_chord(label, use_flats=use_flats)
+        start = round(float(seg["start"]), 4)
+        end = round(float(seg["end"]), 4)
+        # Collapse consecutive chords that render identically (e.g. E:maj + E:maj/5).
+        if chord_list and chord_list[-1]["display"] == display:
+            chord_list[-1]["end"] = max(chord_list[-1]["end"], end)
+            continue
         chord_list.append(
             {
                 "id": len(chord_list),
-                "start": round(float(seg["start"]), 4),
-                "end": round(float(seg["end"]), 4),
+                "start": start,
+                "end": end,
                 "chord": label,
-                "display": format_chord(label, use_flats=use_flats),
+                "display": display,
                 "source_index": raw_idx,
             }
         )
@@ -623,6 +630,10 @@ def anchor_chords_to_lyrics(
             for c in tail_bucket:
                 last_line.setdefault("trailing_chords", []).append(_make_chord_ref(c))
             tail_bucket = []
+        elif (tail_bucket[0]["start"] - last_line["end"]) <= edge_window:
+            # Peel off the chord right after the last lyric line so it displays inline
+            # above the end of the line instead of only inside the outro block.
+            last_line.setdefault("trailing_chords", []).append(_make_chord_ref(tail_bucket.pop(0)))
 
     timeline: list[dict] = []
     for li, line in enumerate(lines):
