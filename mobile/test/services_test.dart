@@ -156,6 +156,41 @@ void main() {
       expect(songs.single.title, 'Fallback Chart');
       expect(songs.single.overrides, SongOverrides.empty);
     });
+
+    test('computeBundleVersion is deterministic and tracks song, cover and audio', () async {
+      final saved = await service.saveBundle(
+        slug: 'Artist - Song',
+        songJson: {'title': 'Song', 'bpm': 120.0, 'key': 'C major'},
+        audioFilename: 'audio.opus',
+        coverBytes: [1, 2, 3, 4],
+        downloadAudio: (targetPath) async {
+          await File(targetPath).writeAsBytes([9, 8, 7, 6, 5]);
+        },
+        customRootPath: tempRoot.path,
+      );
+
+      final first = await service.computeBundleVersion(saved);
+      expect(first, hasLength(64));
+      expect(await service.computeBundleVersion(saved), first);
+
+      // Changing song.json changes the version.
+      await File(saved.chartPath).writeAsString(
+        jsonEncode({'bpm': 120.0, 'title': 'Renamed', 'key': 'C major'}),
+      );
+      final afterSongChange = await service.computeBundleVersion(saved);
+      expect(afterSongChange, isNot(first));
+
+      // Changing cover bytes changes the version.
+      final coverFile = File(saved.coverPath!);
+      await coverFile.writeAsBytes([5, 6, 7, 8]);
+      final afterCoverChange = await service.computeBundleVersion(saved);
+      expect(afterCoverChange, isNot(afterSongChange));
+
+      // Changing audio length changes the version.
+      await File(saved.audioPath!).writeAsBytes([1, 2, 3]);
+      final afterAudioChange = await service.computeBundleVersion(saved);
+      expect(afterAudioChange, isNot(afterCoverChange));
+    });
   });
 
   group('LaptopApiService helpers', () {
@@ -207,6 +242,28 @@ void main() {
       expect(events.length, 1);
       expect(events.single.isError, isTrue);
       expect(events.single.error, 'Boom');
+    });
+
+    test('RemoteSongSummary parses album, version and updated_at', () {
+      final summary = RemoteSongSummary.fromJson({
+        'slug': 'Gigi Perez - Sailor Song',
+        'title': 'Sailor Song',
+        'artist': 'Gigi Perez',
+        'album': 'Sailor Song',
+        'key': 'B major',
+        'bpm': 93.75,
+        'capo': 4,
+        'has_audio': true,
+        'audio_filename': 'audio.webm',
+        'has_cover': true,
+        'updated_at': '2026-12-23T18:30:00.000Z',
+        'version': 'a' * 64,
+      });
+
+      expect(summary.album, 'Sailor Song');
+      expect(summary.version, 'a' * 64);
+      expect(summary.updatedAt, DateTime.utc(2026, 12, 23, 18, 30));
+      expect(summary.hasCover, isTrue);
     });
   });
 }

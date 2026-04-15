@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -227,6 +229,61 @@ class LocalLibraryService {
       throw StateError('Failed to scan newly saved bundle at ${songDir.path}');
     }
     return scanned;
+  }
+
+  /// Computes a deterministic SHA-256 bundle version matching the server formula.
+  ///
+  /// Returns an empty string if the chart file is missing or unreadable.
+  Future<String> computeBundleVersion(LibrarySong song) async {
+    try {
+      final chartFile = File(song.chartPath);
+      if (!await chartFile.exists()) return '';
+      final rawSongJson = await chartFile.readAsString();
+      final decoded = jsonDecode(rawSongJson);
+      final canonicalSongBytes = utf8.encode(jsonEncode(_sortDeep(decoded)));
+
+      var coverPart = 'nocover';
+      final coverPath = song.coverPath;
+      if (coverPath != null && coverPath.trim().isNotEmpty) {
+        final coverFile = File(coverPath);
+        if (await coverFile.exists()) {
+          final coverBytes = await coverFile.readAsBytes();
+          coverPart = sha256.convert(coverBytes).toString();
+        }
+      }
+
+      var audioPart = 'noaudio';
+      final audioPath = song.audioPath;
+      if (audioPath != null && audioPath.trim().isNotEmpty) {
+        final audioFile = File(audioPath);
+        if (await audioFile.exists()) {
+          audioPart = '${await audioFile.length()}';
+        }
+      }
+
+      final builder = BytesBuilder(copy: false)
+        ..add(canonicalSongBytes)
+        ..addByte(0)
+        ..add(utf8.encode(coverPart))
+        ..addByte(0)
+        ..add(utf8.encode(audioPart));
+      return sha256.convert(builder.toBytes()).toString();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  dynamic _sortDeep(dynamic value) {
+    if (value is Map) {
+      final sortedKeys = value.keys.map((k) => k.toString()).toList()..sort();
+      return <String, dynamic>{
+        for (final key in sortedKeys) key: _sortDeep(value[key]),
+      };
+    }
+    if (value is List) {
+      return value.map(_sortDeep).toList(growable: false);
+    }
+    return value;
   }
 
   /// Deletes a song bundle directory and all files inside it.

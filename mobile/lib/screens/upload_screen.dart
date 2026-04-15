@@ -30,6 +30,11 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   final TextEditingController _serverUrlController = TextEditingController();
   final TextEditingController _songUrlController = TextEditingController();
   final TextEditingController _titleController = TextEditingController();
+  final TextEditingController _artistController = TextEditingController();
+
+  bool _titleAutoFilled = false;
+  bool _artistAutoFilled = false;
+  bool _probingMetadata = false;
 
   bool _showInlineUrlEditor = false;
   bool _scanningLan = false;
@@ -58,6 +63,15 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   String? _remoteSongsError;
   String? _lastLoadedBaseUrl;
   final Map<String, double?> _downloadProgress = {};
+  final Map<String, String> _localVersionsBySlug = {};
+  int _versionRefreshGen = 0;
+
+  // Batch sync state
+  bool _batchSyncing = false;
+  int _batchTotal = 0;
+  int _batchCompleted = 0;
+  String _batchCurrentTitle = '';
+  int _batchCurrentPct = 0;
 
   @override
   void initState() {
@@ -66,6 +80,10 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     _serverUrlController.text = baseUrl ?? '';
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      final localSongs = ref.read(librarySongsProvider).valueOrNull;
+      if (localSongs != null && localSongs.isNotEmpty) {
+        unawaited(_refreshLocalVersions(localSongs));
+      }
       final health = ref.read(serverHealthProvider).valueOrNull;
       if (health?.reachable == true && baseUrl != null && baseUrl.isNotEmpty) {
         _loadRemoteSongs(baseUrl);
@@ -79,6 +97,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     _serverUrlController.dispose();
     _songUrlController.dispose();
     _titleController.dispose();
+    _artistController.dispose();
     super.dispose();
   }
 
@@ -139,12 +158,111 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         _remoteSongs = songs;
         _loadingRemoteSongs = false;
       });
+      final localSongs =
+          ref.read(librarySongsProvider).valueOrNull ?? const <LibrarySong>[];
+      await _refreshLocalVersions(localSongs);
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _remoteSongsError = '$e';
         _loadingRemoteSongs = false;
       });
+    }
+  }
+
+  static final RegExp _bracketTagPattern = RegExp(r'\[[^\]]*\]');
+  static final RegExp _parenNoisePattern = RegExp(
+    r'\(\s*(?:official\s*(?:music\s*)?(?:video|audio|lyric\s*video|visualizer)|lyrics?|lyric\s*video|visualizer|audio|video|hd|4k|hq|remastered(?:\s+\d{4})?|explicit|clean|mv)\s*\)',
+    caseSensitive: false,
+  );
+  static final RegExp _multiWhitespace = RegExp(r'\s+');
+  static final RegExp _edgeTrimPattern = RegExp(r'^[\s_-]+|[\s_-]+$');
+
+  (String?, String) _parseFilenameMetadata(String filePath) {
+    var cleaned = p.basenameWithoutExtension(filePath);
+    cleaned = cleaned.replaceAll(_bracketTagPattern, ' ');
+    cleaned = cleaned.replaceAll(_parenNoisePattern, ' ');
+    cleaned = cleaned.replaceAll(_multiWhitespace, ' ').trim();
+    cleaned = cleaned.replaceAll(_edgeTrimPattern, '');
+    if (cleaned.isEmpty) return (null, '');
+
+    final sepIndex = cleaned.indexOf(' - ');
+    if (sepIndex > 0) {
+      final artist = cleaned
+          .substring(0, sepIndex)
+          .replaceAll(_edgeTrimPattern, '')
+          .trim();
+      final title = cleaned
+          .substring(sepIndex + 3)
+          .replaceAll(_edgeTrimPattern, '')
+          .trim();
+      if (artist.isNotEmpty && title.isNotEmpty) {
+        return (artist, title);
+      }
+      if (title.isNotEmpty) return (null, title);
+    }
+    return (null, cleaned);
+  }
+
+  void _applyDetectedMetadata({String? title, String? artist}) {
+    final cleanTitle = title?.trim() ?? '';
+    final cleanArtist = artist?.trim() ?? '';
+    if (cleanTitle.isNotEmpty &&
+        (_titleController.text.trim().isEmpty || _titleAutoFilled)) {
+      _titleController.text = cleanTitle;
+      _titleAutoFilled = true;
+    }
+    if (cleanArtist.isNotEmpty &&
+        (_artistController.text.trim().isEmpty || _artistAutoFilled)) {
+      _artistController.text = cleanArtist;
+      _artistAutoFilled = true;
+    }
+  }
+
+  Future<void> _probeUrlMetadata() async {
+    final baseUrl = ref.read(appSettingsProvider).laptopBaseUrl;
+    final url = _songUrlController.text.trim();
+    if (baseUrl == null ||
+        baseUrl.trim().isEmpty ||
+        url.isEmpty ||
+        _jobActive ||
+        _probingMetadata) {
+      return;
+    }
+    setState(() {
+      _probingMetadata = true;
+    });
+    try {
+      final api = ref.read(laptopApiServiceProvider);
+      final meta = await api.probeMetadataUrl(baseUrl, url);
+      if (!mounted) return;
+      final detectedTitle = meta.title?.trim() ?? '';
+      final detectedArtist = meta.artist?.trim() ?? '';
+      _applyDetectedMetadata(title: detectedTitle, artist: detectedArtist);
+      final String message;
+      if (detectedTitle.isNotEmpty && detectedArtist.isNotEmpty) {
+        message = 'Detected: $detectedTitle - $detectedArtist';
+      } else if (detectedTitle.isNotEmpty) {
+        message = 'Detected: $detectedTitle';
+      } else if (detectedArtist.isNotEmpty) {
+        message = 'Detected: $detectedArtist';
+      } else {
+        message = 'Could not detect song info';
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not detect song info')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _probingMetadata = false;
+        });
+      }
     }
   }
 
@@ -164,8 +282,10 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       );
       final path = result?.files.single.path;
       if (path == null || path.isEmpty || !mounted) return;
+      final (artist, title) = _parseFilenameMetadata(path);
       setState(() {
         _selectedAudioPath = path;
+        _applyDetectedMetadata(title: title, artist: artist);
       });
     } catch (e) {
       if (!mounted) return;
@@ -204,6 +324,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     if (s.contains('beat')) return 'Beats';
     if (s.contains('chord')) return 'Chords';
     if (s.contains('lyric')) return 'Lyrics';
+    if (s.contains('meta') || s.contains('enrich') || s.contains('art')) {
+      return 'Album art';
+    }
     if (s.contains('merg')) return 'Merging';
     if (s.contains('sav')) return 'Saving bundle';
     if (s == 'done') return 'Done';
@@ -222,6 +345,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     }
 
     final title = _titleController.text.trim();
+    final artist = _artistController.text.trim();
     final isFile = _mode == _AnalyzeMode.audioFile;
     if (isFile && (_selectedAudioPath == null || _selectedAudioPath!.isEmpty)) {
       return;
@@ -253,6 +377,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           audioPath: _selectedAudioPath!,
           lyricsPath: _selectedLyricsPath,
           title: title.isEmpty ? null : title,
+          artist: artist.isEmpty ? null : artist,
           language: _selectedLanguage,
           cancelToken: cancelToken,
           onUploadProgress: (sent, total) {
@@ -270,6 +395,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           baseUrl,
           url: _songUrlController.text.trim(),
           title: title.isEmpty ? null : title,
+          artist: artist.isEmpty ? null : artist,
           language: _selectedLanguage,
         );
       }
@@ -391,8 +517,13 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       );
 
       await ref.read(librarySongsProvider.notifier).refresh();
+      final savedVersion =
+          await libraryService.computeBundleVersion(savedSong);
       if (!mounted) return;
       setState(() {
+        if (savedVersion.isNotEmpty) {
+          _localVersionsBySlug[savedSong.slug] = savedVersion;
+        }
         _jobActive = false;
         _jobStageLabel = 'Done';
         _jobPct = 100;
@@ -448,12 +579,68 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     return null;
   }
 
-  Future<void> _downloadRemoteSong(RemoteSongSummary summary) async {
+  Future<void> _refreshLocalVersions(List<LibrarySong> localSongs) async {
+    final gen = ++_versionRefreshGen;
+    final libraryService = ref.read(localLibraryServiceProvider);
+    final updated = <String, String>{};
+    final neededSlugs = <String>{};
+    for (final remote in _remoteSongs) {
+      neededSlugs.add(remote.slug);
+      neededSlugs.add(libraryService.sanitizeSlug(remote.slug));
+    }
+
+    for (final song in localSongs) {
+      if (neededSlugs.isNotEmpty && !neededSlugs.contains(song.slug)) {
+        continue;
+      }
+      final version = await libraryService.computeBundleVersion(song);
+      if (!mounted || gen != _versionRefreshGen) return;
+      if (version.isNotEmpty) {
+        updated[song.slug] = version;
+      }
+    }
+
+    if (!mounted || gen != _versionRefreshGen) return;
+    var changed = false;
+    for (final entry in updated.entries) {
+      if (_localVersionsBySlug[entry.key] != entry.value) {
+        changed = true;
+        break;
+      }
+    }
+    if (changed) {
+      setState(() {
+        _localVersionsBySlug.addAll(updated);
+      });
+    }
+  }
+
+  bool _isLocalOutdated(RemoteSongSummary remote, LibrarySong local) {
+    final remoteVersion = remote.version?.trim() ?? '';
+    final localVersion = _localVersionsBySlug[local.slug]?.trim() ?? '';
+    if (remoteVersion.isNotEmpty && localVersion.isNotEmpty) {
+      return remoteVersion != localVersion;
+    }
+    if (remote.updatedAt != null) {
+      return remote.updatedAt!
+          .isAfter(local.modifiedAt.add(const Duration(seconds: 1)));
+    }
+    return false;
+  }
+
+  Future<bool> _downloadRemoteSong(
+    RemoteSongSummary summary, {
+    bool isUpdate = false,
+    bool silent = false,
+  }) async {
     final baseUrl = ref.read(appSettingsProvider).laptopBaseUrl;
-    if (baseUrl == null || baseUrl.trim().isEmpty) return;
+    if (baseUrl == null || baseUrl.trim().isEmpty) return false;
 
     setState(() {
       _downloadProgress[summary.slug] = 0.0;
+      if (_batchSyncing) {
+        _batchCurrentPct = 0;
+      }
     });
 
     final api = ref.read(laptopApiServiceProvider);
@@ -484,38 +671,140 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                   targetPath,
                   onProgress: (received, total) {
                     if (!mounted || total <= 0) return;
+                    final frac = (received / total).clamp(0.0, 1.0);
                     setState(() {
-                      _downloadProgress[summary.slug] =
-                          (received / total).clamp(0.0, 1.0);
+                      _downloadProgress[summary.slug] = frac;
+                      if (_batchSyncing) {
+                        _batchCurrentPct = (frac * 100).round().clamp(0, 100);
+                      }
                     });
                   },
                 )
             : null,
       );
 
-      await ref.read(librarySongsProvider.notifier).refresh();
-      if (!mounted) return;
+      final savedVersion = await libraryService.computeBundleVersion(saved);
+      if (!silent) {
+        await ref.read(librarySongsProvider.notifier).refresh();
+      }
+      if (!mounted) return true;
       setState(() {
+        if (savedVersion.isNotEmpty) {
+          _localVersionsBySlug[saved.slug] = savedVersion;
+        }
         _downloadProgress.remove(summary.slug);
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Downloaded "${saved.title}"'),
-          action: SnackBarAction(
-            label: 'Open',
-            onPressed: () => widget.onOpenSong(saved),
+      if (!silent) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isUpdate
+                  ? 'Updated "${saved.title}"'
+                  : 'Downloaded "${saved.title}"',
+            ),
+            action: SnackBarAction(
+              label: 'Open',
+              onPressed: () => widget.onOpenSong(saved),
+            ),
           ),
-        ),
-      );
+        );
+      }
+      return true;
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() {
         _downloadProgress.remove(summary.slug);
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Download failed: $e')),
-      );
+      if (!silent) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Download failed: $e')),
+        );
+      }
+      return false;
     }
+  }
+
+  Future<void> _downloadAllRemoteSongs(List<LibrarySong> localSongs) async {
+    if (_batchSyncing) return;
+    final baseUrl = ref.read(appSettingsProvider).laptopBaseUrl;
+    if (baseUrl == null || baseUrl.trim().isEmpty) return;
+
+    final targets = <(RemoteSongSummary, LibrarySong?)>[];
+    for (final summary in _remoteSongs) {
+      final localMatch = _findLocalSong(localSongs, summary.slug);
+      if (localMatch == null || _isLocalOutdated(summary, localMatch)) {
+        targets.add((summary, localMatch));
+      }
+    }
+
+    if (targets.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('All songs are already up to date.')),
+      );
+      return;
+    }
+
+    setState(() {
+      _batchSyncing = true;
+      _batchTotal = targets.length;
+      _batchCompleted = 0;
+      _batchCurrentTitle = targets.first.$1.title;
+      _batchCurrentPct = 0;
+    });
+
+    var newAdded = 0;
+    var updated = 0;
+    var failed = 0;
+
+    for (final (summary, localMatch) in targets) {
+      if (!mounted) break;
+      setState(() {
+        _batchCurrentTitle = summary.title;
+        _batchCurrentPct = 0;
+      });
+      final ok = await _downloadRemoteSong(
+        summary,
+        isUpdate: localMatch != null,
+        silent: true,
+      );
+      if (ok) {
+        if (localMatch != null) {
+          updated++;
+        } else {
+          newAdded++;
+        }
+      } else {
+        failed++;
+      }
+      if (!mounted) break;
+      setState(() {
+        _batchCompleted++;
+      });
+    }
+
+    await ref.read(librarySongsProvider.notifier).refresh();
+    if (!mounted) return;
+    setState(() {
+      _batchSyncing = false;
+      _batchTotal = 0;
+      _batchCompleted = 0;
+      _batchCurrentTitle = '';
+      _batchCurrentPct = 0;
+    });
+
+    await _loadRemoteSongs(baseUrl);
+    if (!mounted) return;
+
+    final String message;
+    if (newAdded == 0 && updated == 0 && failed == 0) {
+      message = 'Everything is up to date';
+    } else {
+      final failSuffix = failed > 0 ? ', $failed failed' : '';
+      message = 'Synced: $newAdded new, $updated updated$failSuffix';
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
   }
 
   @override
@@ -535,6 +824,14 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           url.isNotEmpty &&
           (!wasReachable || _lastLoadedBaseUrl != url)) {
         _loadRemoteSongs(url);
+      }
+    });
+
+    ref.listen<AsyncValue<List<LibrarySong>>>(librarySongsProvider,
+        (prev, next) {
+      final songs = next.valueOrNull;
+      if (songs != null && _remoteSongs.isNotEmpty) {
+        unawaited(_refreshLocalVersions(songs));
       }
     });
 
@@ -580,6 +877,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               const SizedBox(height: 14),
               _buildAnalyzeCard(
                 colors: colors,
+                hasUrl: hasUrl,
                 canAnalyze: canAnalyze,
               ),
               const SizedBox(height: 14),
@@ -784,8 +1082,13 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
   Widget _buildAnalyzeCard({
     required ChordiColors colors,
+    required bool hasUrl,
     required bool canAnalyze,
   }) {
+    final canDetectInfo = hasUrl &&
+        !_jobActive &&
+        !_probingMetadata &&
+        _songUrlController.text.trim().isNotEmpty;
     return _CardShell(
       colors: colors,
       title: '2. Analyze New Song',
@@ -878,15 +1181,50 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                 fillColor: colors.canvas,
               ),
             ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                onPressed: canDetectInfo ? _probeUrlMetadata : null,
+                icon: _probingMetadata
+                    ? SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: colors.accent,
+                        ),
+                      )
+                    : const Icon(Icons.auto_fix_high_rounded, size: 16),
+                label: Text(
+                  _probingMetadata ? 'Detecting...' : 'Detect title & artist',
+                ),
+                style: _outlinedButtonStyle(colors),
+              ),
+            ),
           ],
           const SizedBox(height: 12),
           TextField(
             controller: _titleController,
             enabled: !_jobActive,
             style: TextStyle(fontSize: 13.5, color: colors.ink),
+            onChanged: (_) => _titleAutoFilled = false,
             decoration: InputDecoration(
               labelText: 'Title (optional)',
               hintText: 'Override detected song title',
+              labelStyle: TextStyle(fontSize: 13, color: colors.muted),
+              fillColor: colors.canvas,
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _artistController,
+            enabled: !_jobActive,
+            style: TextStyle(fontSize: 13.5, color: colors.ink),
+            onChanged: (_) => _artistAutoFilled = false,
+            decoration: InputDecoration(
+              labelText: 'Artist (optional)',
+              hintText: 'Override detected artist name',
               labelStyle: TextStyle(fontSize: 13, color: colors.muted),
               fillColor: colors.canvas,
             ),
@@ -1211,163 +1549,337 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       );
     }
 
+    var newCount = 0;
+    var updateCount = 0;
+    for (final summary in _remoteSongs) {
+      final localMatch = _findLocalSong(localSongs, summary.slug);
+      if (localMatch == null) {
+        newCount++;
+      } else if (_isLocalOutdated(summary, localMatch)) {
+        updateCount++;
+      }
+    }
+    final pendingParts = <String>[
+      if (newCount > 0) '$newCount new',
+      if (updateCount > 0)
+        '$updateCount ${updateCount == 1 ? 'update' : 'updates'}',
+    ];
+    final pendingSubtitle = pendingParts.isNotEmpty
+        ? pendingParts.join(' · ')
+        : 'All songs up to date';
+
+    final batchOverallProgress = _batchTotal > 0
+        ? ((_batchCompleted + _batchCurrentPct / 100.0) / _batchTotal)
+            .clamp(0.0, 1.0)
+        : 0.0;
+    final currentIndex =
+        _batchTotal > 0 ? (_batchCompleted + 1).clamp(1, _batchTotal) : 0;
+
     return Column(
-      children: List.generate(_remoteSongs.length, (i) {
-        final summary = _remoteSongs[i];
-        final localMatch = _findLocalSong(localSongs, summary.slug);
-        final downloading = _downloadProgress.containsKey(summary.slug);
-        final progress = _downloadProgress[summary.slug];
-
-        final metaParts = <String>[
-          if (summary.key != null && summary.key!.isNotEmpty) summary.key!,
-          if (summary.bpm != null && summary.bpm! > 0)
-            '${summary.bpm!.round()} BPM',
-          if (summary.capo != null && summary.capo! > 0)
-            'Capo ${summary.capo}',
-        ];
-
-        return Column(
-          children: [
-            if (i > 0) Divider(height: 1, color: colors.border),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              child: Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: colors.canvas,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: colors.border, width: 1),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
                 children: [
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          summary.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                          '${_remoteSongs.length} on laptop',
                           style: TextStyle(
-                            fontSize: 14,
+                            fontSize: 12.5,
                             fontWeight: FontWeight.w700,
                             color: colors.ink,
                           ),
                         ),
-                        if (summary.artist != null &&
-                            summary.artist!.isNotEmpty) ...[
-                          const SizedBox(height: 1),
-                          Text(
-                            summary.artist!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: colors.muted,
-                            ),
+                        const SizedBox(height: 2),
+                        Text(
+                          pendingSubtitle,
+                          style: chordiMonoStyle(
+                            fontSize: 11,
+                            color: pendingParts.isNotEmpty
+                                ? colors.accent
+                                : colors.muted,
                           ),
-                        ],
-                        if (metaParts.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            metaParts.join(' · '),
-                            style: chordiMonoStyle(
-                              fontSize: 11,
-                              color: colors.muted,
-                            ),
-                          ),
-                        ],
+                        ),
                       ],
                     ),
                   ),
                   const SizedBox(width: 10),
-                  if (localMatch != null)
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF22C55E)
-                                .withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                              color: const Color(0xFF22C55E)
-                                  .withValues(alpha: 0.45),
-                              width: 1,
+                  FilledButton.icon(
+                    onPressed: (reachable &&
+                            _remoteSongs.isNotEmpty &&
+                            !_batchSyncing)
+                        ? () => _downloadAllRemoteSongs(localSongs)
+                        : null,
+                    icon: const Icon(
+                      Icons.download_for_offline_rounded,
+                      size: 16,
+                    ),
+                    label: Text(
+                      _batchSyncing
+                          ? 'Syncing $_batchCompleted/$_batchTotal...'
+                          : 'Download all',
+                    ),
+                    style: _primaryButtonStyle(colors),
+                  ),
+                ],
+              ),
+              if (_batchSyncing) ...[
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: batchOverallProgress > 0
+                        ? batchOverallProgress
+                        : null,
+                    minHeight: 5,
+                    backgroundColor: colors.elevated,
+                    color: colors.accent,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Syncing $currentIndex of $_batchTotal · $_batchCurrentTitle · $_batchCurrentPct%',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: chordiMonoStyle(
+                    fontSize: 11,
+                    color: colors.muted,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        ...List.generate(_remoteSongs.length, (i) {
+          final summary = _remoteSongs[i];
+          final localMatch = _findLocalSong(localSongs, summary.slug);
+          final outdated =
+              localMatch != null && _isLocalOutdated(summary, localMatch);
+          final downloading = _downloadProgress.containsKey(summary.slug);
+          final progress = _downloadProgress[summary.slug];
+
+          final metaParts = <String>[
+            if (summary.key != null && summary.key!.isNotEmpty) summary.key!,
+            if (summary.bpm != null && summary.bpm! > 0)
+              '${summary.bpm!.round()} BPM',
+            if (summary.capo != null && summary.capo! > 0)
+              'Capo ${summary.capo}',
+          ];
+
+          const amberColor = Color(0xFFF59E0B);
+
+          return Column(
+            children: [
+              if (i > 0) Divider(height: 1, color: colors.border),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            summary.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: colors.ink,
                             ),
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.check_rounded,
-                                size: 13,
-                                color: Color(0xFF22C55E),
+                          if (summary.artist != null &&
+                              summary.artist!.isNotEmpty) ...[
+                            const SizedBox(height: 1),
+                            Text(
+                              summary.artist!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: colors.muted,
                               ),
-                              const SizedBox(width: 4),
-                              Text(
-                                'On device',
-                                style: chordiMonoStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: const Color(0xFF22C55E),
-                                ),
+                            ),
+                          ],
+                          if (metaParts.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              metaParts.join(' · '),
+                              style: chordiMonoStyle(
+                                fontSize: 11,
+                                color: colors.muted,
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    if (downloading)
+                      SizedBox(
+                        width: 92,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                value: (progress != null && progress > 0)
+                                    ? progress
+                                    : null,
+                                color: colors.accent,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              progress != null
+                                  ? '${(progress * 100).round()}%'
+                                  : '...',
+                              style: chordiMonoStyle(
+                                fontSize: 11.5,
+                                color: colors.muted,
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 6),
-                        TextButton(
-                          onPressed: () => widget.onOpenSong(localMatch),
-                          style: TextButton.styleFrom(
-                            foregroundColor: colors.accent,
-                            minimumSize: const Size(0, 32),
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                          ),
-                          child: const Text('Open'),
-                        ),
-                      ],
-                    )
-                  else if (downloading)
-                    SizedBox(
-                      width: 92,
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
+                      )
+                    else if (localMatch == null)
+                      OutlinedButton.icon(
+                        onPressed: _batchSyncing
+                            ? null
+                            : () => _downloadRemoteSong(summary),
+                        icon: const Icon(Icons.download_rounded, size: 15),
+                        label: const Text('Download'),
+                        style: _outlinedButtonStyle(colors),
+                      )
+                    else if (outdated)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              value: (progress != null && progress > 0)
-                                  ? progress
-                                  : null,
-                              color: colors.accent,
+                          OutlinedButton.icon(
+                            onPressed: _batchSyncing
+                                ? null
+                                : () => _downloadRemoteSong(
+                                      summary,
+                                      isUpdate: true,
+                                    ),
+                            icon: const Icon(
+                              Icons.system_update_alt_rounded,
+                              size: 14,
+                            ),
+                            label: const Text('Update'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: amberColor,
+                              backgroundColor:
+                                  amberColor.withValues(alpha: 0.12),
+                              disabledForegroundColor: colors.muted,
+                              elevation: 0,
+                              side: BorderSide(
+                                color: amberColor.withValues(alpha: 0.55),
+                                width: 1,
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 7,
+                              ),
+                              minimumSize: const Size(0, 32),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          TextButton(
+                            onPressed: _batchSyncing
+                                ? null
+                                : () => widget.onOpenSong(localMatch),
+                            style: TextButton.styleFrom(
+                              foregroundColor: colors.accent,
+                              minimumSize: const Size(0, 32),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 6),
+                            ),
+                            child: const Text('Open'),
+                          ),
+                        ],
+                      )
+                    else
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF22C55E)
+                                  .withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                color: const Color(0xFF22C55E)
+                                    .withValues(alpha: 0.45),
+                                width: 1,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.check_rounded,
+                                  size: 13,
+                                  color: Color(0xFF22C55E),
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'On device',
+                                  style: chordiMonoStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFF22C55E),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                           const SizedBox(width: 6),
-                          Text(
-                            progress != null
-                                ? '${(progress * 100).round()}%'
-                                : '...',
-                            style: chordiMonoStyle(
-                              fontSize: 11.5,
-                              color: colors.muted,
+                          TextButton(
+                            onPressed: _batchSyncing
+                                ? null
+                                : () => widget.onOpenSong(localMatch),
+                            style: TextButton.styleFrom(
+                              foregroundColor: colors.accent,
+                              minimumSize: const Size(0, 32),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 8),
                             ),
+                            child: const Text('Open'),
                           ),
                         ],
                       ),
-                    )
-                  else
-                    OutlinedButton.icon(
-                      onPressed: () => _downloadRemoteSong(summary),
-                      icon: const Icon(Icons.download_rounded, size: 15),
-                      label: const Text('Download'),
-                      style: _outlinedButtonStyle(colors),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ],
-        );
-      }),
+            ],
+          );
+        }),
+      ],
     );
   }
 

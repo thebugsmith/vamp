@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:chordi/models/library_song.dart';
@@ -8,6 +9,7 @@ import 'package:chordi/services/laptop_api_service.dart';
 import 'package:chordi/services/local_library_service.dart';
 import 'package:chordi/state/providers.dart';
 import 'package:chordi/theme/app_theme.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +20,8 @@ class _FakeLocalLibraryService extends LocalLibraryService {
 
   final List<LibrarySong> songs;
   final Map<String, SongOverrides> savedOverrides = {};
+  final Map<String, String> versions = {};
+  final List<String> savedBundleSlugs = [];
   final List<String> deletedPaths = [];
 
   @override
@@ -39,6 +43,35 @@ class _FakeLocalLibraryService extends LocalLibraryService {
   }
 
   @override
+  Future<String> computeBundleVersion(LibrarySong song) async {
+    return versions[song.slug] ?? '';
+  }
+
+  @override
+  Future<LibrarySong> saveBundle({
+    required String slug,
+    required Map<String, dynamic> songJson,
+    String? sourceAudioPath,
+    List<int>? coverBytes,
+    String? audioFilename,
+    Future<void> Function(String targetPath)? downloadAudio,
+    String? customRootPath,
+  }) async {
+    savedBundleSlugs.add(slug);
+    final saved = LibrarySong(
+      slug: slug,
+      directoryPath: '/tmp/ChordBook/$slug',
+      chartPath: '/tmp/ChordBook/$slug/song.json',
+      title: (songJson['title'] ?? slug).toString(),
+      modifiedAt: DateTime(2026, 2, 1),
+    );
+    songs.removeWhere((s) => s.slug == slug);
+    songs.add(saved);
+    versions[slug] = 'ver-saved-$slug';
+    return saved;
+  }
+
+  @override
   Future<void> deleteSong(String songDirPath) async {
     deletedPaths.add(songDirPath);
     songs.removeWhere((s) => s.directoryPath == songDirPath);
@@ -46,14 +79,41 @@ class _FakeLocalLibraryService extends LocalLibraryService {
 }
 
 class _FakeLaptopApiService extends LaptopApiService {
-  _FakeLaptopApiService();
+  _FakeLaptopApiService({
+    this.health = ServerHealth.unreachable,
+    this.songs = const [],
+    this.songJsonBySlug = const {},
+  });
+
+  final ServerHealth health;
+  final List<RemoteSongSummary> songs;
+  final Map<String, Map<String, dynamic>> songJsonBySlug;
 
   @override
-  Future<ServerHealth> checkHealth(String baseUrl) async =>
-      ServerHealth.unreachable;
+  Future<ServerHealth> checkHealth(String baseUrl) async => health;
 
   @override
-  Future<List<RemoteSongSummary>> listSongs(String baseUrl) async => const [];
+  Future<List<RemoteSongSummary>> listSongs(String baseUrl) async => songs;
+
+  @override
+  Future<Map<String, dynamic>> fetchSongJson(
+    String baseUrl,
+    String slug,
+  ) async {
+    return songJsonBySlug[slug] ?? {'title': slug, 'key': 'C major'};
+  }
+
+  @override
+  Future<List<int>?> fetchSongCover(String baseUrl, String slug) async => null;
+
+  @override
+  Future<void> downloadSongAudio(
+    String baseUrl,
+    String slug,
+    String savePath, {
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) async {}
 
   @override
   Future<List<DiscoveredServer>> discoverServers({
@@ -66,8 +126,9 @@ Future<Widget> _buildTestApp({
   required Widget home,
   required _FakeLocalLibraryService libraryService,
   _FakeLaptopApiService? apiService,
+  Map<String, Object> prefsValues = const {},
 }) async {
-  SharedPreferences.setMockInitialValues({});
+  SharedPreferences.setMockInitialValues(prefsValues);
   final prefs = await SharedPreferences.getInstance();
 
   return ProviderScope(
@@ -286,6 +347,92 @@ void main() {
       await tester.tap(find.text('Audio File'));
       await tester.pumpAndSettle();
       expect(find.text('Choose audio'), findsOneWidget);
+    });
+
+    testWidgets(
+        'Download all skips up-to-date songs, updates outdated and downloads new',
+        (tester) async {
+      final localOk = _makeSong(slug: 'up-to-date', title: 'Up To Date');
+      final localOld = _makeSong(slug: 'old-track', title: 'Old Track');
+      final fakeLibrary = _FakeLocalLibraryService([localOk, localOld]);
+      fakeLibrary.versions.addAll({
+        'up-to-date': 'v1',
+        'old-track': 'v-old',
+      });
+
+      final remoteSongs = [
+        const RemoteSongSummary(
+          slug: 'up-to-date',
+          title: 'Up To Date',
+          version: 'v1',
+        ),
+        const RemoteSongSummary(
+          slug: 'old-track',
+          title: 'Old Track',
+          version: 'v2',
+        ),
+        const RemoteSongSummary(
+          slug: 'brand-new',
+          title: 'Brand New',
+          version: 'v1',
+        ),
+      ];
+      final fakeApi = _FakeLaptopApiService(
+        health: const ServerHealth(
+          reachable: true,
+          status: 'ok',
+          songsCount: 3,
+        ),
+        songs: remoteSongs,
+        songJsonBySlug: const {
+          'old-track': {'title': 'Old Track Updated'},
+          'brand-new': {'title': 'Brand New'},
+        },
+      );
+
+      final app = await _buildTestApp(
+        libraryService: fakeLibrary,
+        apiService: fakeApi,
+        prefsValues: {
+          appSettingsPrefsKey: jsonEncode({
+            'laptop_base_url': 'http://127.0.0.1:8765',
+          }),
+        },
+        home: UploadScreen(onOpenSong: (_) {}),
+      );
+
+      await tester.pumpWidget(app);
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+
+      final listScrollable = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(
+        find.text('Download all'),
+        250,
+        scrollable: listScrollable,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Download all'), findsOneWidget);
+      expect(find.text('1 new · 1 update'), findsOneWidget);
+      expect(find.text('On device'), findsOneWidget);
+      expect(find.text('Update'), findsOneWidget);
+
+      await tester.tap(find.text('Download all'));
+      await tester.pumpAndSettle();
+
+      expect(
+        fakeLibrary.savedBundleSlugs,
+        containsAll(<String>['old-track', 'brand-new']),
+      );
+      expect(fakeLibrary.savedBundleSlugs, isNot(contains('up-to-date')));
+      expect(find.text('Synced: 1 new, 1 updated'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 }

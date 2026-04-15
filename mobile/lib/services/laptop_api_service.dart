@@ -45,36 +45,68 @@ class RemoteSongSummary {
     required this.slug,
     required this.title,
     this.artist,
+    this.album,
     this.key,
     this.bpm,
     this.capo,
     this.hasAudio = false,
     this.audioFilename,
     this.hasCover = false,
+    this.updatedAt,
+    this.version,
   });
 
   final String slug;
   final String title;
   final String? artist;
+  final String? album;
   final String? key;
   final double? bpm;
   final int? capo;
   final bool hasAudio;
   final String? audioFilename;
   final bool hasCover;
+  final DateTime? updatedAt;
+  final String? version;
 
   factory RemoteSongSummary.fromJson(Map<String, dynamic> json) {
     final slug = _asNullableString(json['slug']) ?? '';
+    final rawUpdatedAt = _asNullableString(json['updated_at']);
     return RemoteSongSummary(
       slug: slug,
       title: _asNullableString(json['title']) ?? slug,
       artist: _asNullableString(json['artist']),
+      album: _asNullableString(json['album']),
       key: _asNullableString(json['key']),
       bpm: _asNullableDouble(json['bpm']),
       capo: _asNullableInt(json['capo']),
       hasAudio: json['has_audio'] == true,
       audioFilename: _asNullableString(json['audio_filename']),
       hasCover: json['has_cover'] == true,
+      updatedAt:
+          rawUpdatedAt != null ? DateTime.tryParse(rawUpdatedAt) : null,
+      version: _asNullableString(json['version']),
+    );
+  }
+}
+
+@immutable
+class ProbedMetadata {
+  const ProbedMetadata({
+    this.title,
+    this.artist,
+    this.album,
+  });
+
+  final String? title;
+  final String? artist;
+  final String? album;
+
+  factory ProbedMetadata.fromJson(Map<String, dynamic> json) {
+    return ProbedMetadata(
+      title: _asNullableString(json['title']),
+      artist: _asNullableString(json['artist']),
+      album: _asNullableString(json['album']),
     );
   }
 }
@@ -324,6 +356,7 @@ class LaptopApiService {
     required String audioPath,
     String? lyricsPath,
     String? title,
+    String? artist,
     String? language,
     bool force = false,
     void Function(int sent, int total)? onUploadProgress,
@@ -341,6 +374,7 @@ class LaptopApiService {
           filename: p.basename(lyricsPath),
         ),
       if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+      if (artist != null && artist.trim().isNotEmpty) 'artist': artist.trim(),
       if (language != null && language.trim().isNotEmpty)
         'language': language.trim(),
       if (force) 'force': 'true',
@@ -364,6 +398,7 @@ class LaptopApiService {
     String baseUrl, {
     required String url,
     String? title,
+    String? artist,
     String? language,
     bool force = false,
   }) async {
@@ -371,6 +406,7 @@ class LaptopApiService {
     final payload = <String, dynamic>{
       'url': url.trim(),
       if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+      if (artist != null && artist.trim().isNotEmpty) 'artist': artist.trim(),
       if (language != null && language.trim().isNotEmpty)
         'language': language.trim(),
       if (force) 'force': true,
@@ -387,6 +423,20 @@ class LaptopApiService {
       throw const FormatException('Server response did not include a job_id.');
     }
     return jobId;
+  }
+
+  Future<ProbedMetadata> probeMetadataUrl(String baseUrl, String url) async {
+    final normalized = _requireBaseUrl(baseUrl);
+    final response = await _dio.post<dynamic>(
+      '$normalized/metadata/probe',
+      data: {'url': url.trim()},
+      options: Options(
+        contentType: Headers.jsonContentType,
+        sendTimeout: const Duration(seconds: 5),
+        receiveTimeout: const Duration(seconds: 25),
+      ),
+    );
+    return ProbedMetadata.fromJson(_asMap(response.data));
   }
 
   Stream<AnalysisProgressEvent> watchJobEvents(
