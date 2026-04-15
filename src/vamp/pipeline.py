@@ -226,6 +226,7 @@ def run_pipeline(
     output_dir: Path = DEFAULT_OUTPUT_DIR,
     samples_dir: Path = DEFAULT_SAMPLES_DIR,
     title: str | None = None,
+    artist: str | None = None,
     model_filename: str = "UVR-MDX-NET-Inst_HQ_3.onnx",
     whisper_model: str = "small",
     compute_type: str = "int8",
@@ -248,7 +249,7 @@ def run_pipeline(
 
     Optional `progress_cb(stage, progress_pct, message)` receives real stage
     transitions: downloading (10), separating (25), beats (50), chords (70),
-    lyrics (85), merging (95).
+    lyrics (85), merging (95), enriching (96).
     """
 
     def _report(stage: str, progress: int, message: str) -> None:
@@ -262,6 +263,7 @@ def run_pipeline(
     spotify_query: str | None = None
     resolved_artist: str | None = None
     resolved_track: str | None = None
+    yt_url_for_meta: str | None = None
 
     if parse_spotify_track_id(target) or _SPOTIFY_NON_TRACK_RE.search(target):
         _report("downloading", 10, "Resolving Spotify track metadata and downloading audio")
@@ -278,6 +280,7 @@ def run_pipeline(
         audio_path = download_youtube_audio(search_target, samples_dir=samples_dir, overwrite=force)
     elif is_url(target):
         _report("downloading", 10, "Downloading audio")
+        yt_url_for_meta = target
         audio_path = download_youtube_audio(target, samples_dir=samples_dir, overwrite=force)
     else:
         audio_path = Path(target).expanduser().resolve()
@@ -285,14 +288,39 @@ def run_pipeline(
             raise FileNotFoundError(f"Audio file not found: {audio_path}")
         _report("downloading", 10, f"Using local audio: {audio_path.name}")
 
+    # Resolve early metadata hints so new song folders get clean "Artist - Song" names.
+    from vamp.metadata import (
+        enrich_song_bundle,
+        extract_youtube_id,
+        get_yt_metadata,
+        read_audio_tags,
+    )
+
+    yt_target_id = yt_url_for_meta or extract_youtube_id(audio_path.name)
+    yt_meta = get_yt_metadata(yt_target_id) if yt_target_id else None
+    tag_title, tag_artist, _tag_album, _tag_cover = read_audio_tags(audio_path)
+
     # Build a clean per-song directory: outputs/<Artist - Song>/
     clean_stem = audio_path.stem
     if " [" in clean_stem and clean_stem.endswith("]"):
         clean_stem = clean_stem.rsplit(" [", 1)[0]
 
     parsed_artist, parsed_track = parse_query_from_name(clean_stem)
-    folder_artist = resolved_artist or parsed_artist
-    folder_track = title or resolved_track or parsed_track or clean_stem
+    folder_artist = (
+        artist
+        or resolved_artist
+        or (yt_meta.get("artist") if yt_meta else None)
+        or tag_artist
+        or parsed_artist
+    )
+    folder_track = (
+        title
+        or resolved_track
+        or (yt_meta.get("title") if yt_meta else None)
+        or tag_title
+        or parsed_track
+        or clean_stem
+    )
     song_dir = output_dir / song_folder_name(folder_artist, folder_track)
     song_dir.mkdir(parents=True, exist_ok=True)
 
@@ -422,6 +450,27 @@ def run_pipeline(
         lyrics_file=resolved_lyrics_file,
         audio_path=audio_path,
     )
+
+    _report("merging", 96, "Fetching song info and album art")
+    try:
+        enriched = enrich_song_bundle(
+            song_dir,
+            audio_path=audio_path,
+            yt_url=yt_url_for_meta,
+            yt_meta=yt_meta,
+            title_override=title,
+            artist_override=artist or resolved_artist,
+            fetch_cover=True,
+            write_song_json=True,
+            use_yt_lookup=yt_meta is None,
+        )
+        for field in ("title", "artist", "album"):
+            val = enriched.get(field)
+            if val:
+                song[field] = val
+    except Exception as exc:  # noqa: BLE001
+        print(f"Warning: Metadata enrichment failed ({exc}).", file=sys.stderr)
+
     print(
         f"\nSaved {song_json} "
         f"(key={song['key']}, capo={song['capo']}, bpm={song['bpm']}, "

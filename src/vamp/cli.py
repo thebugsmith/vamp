@@ -43,7 +43,8 @@ def build_parser() -> argparse.ArgumentParser:
             "  analyze       -o JSON, --title, --whisper-model, --compute-type, --capo,\n"
             "                --language, --lyrics-file TXT, --auto-lyrics, --no-romanize\n"
             "  view          SONG_JSON [AUDIO_FILE], --port, --host, --no-open\n"
-            "  serve         --host, --port, -o DIR, --samples-dir DIR"
+            "  serve         --host, --port, -o DIR, --samples-dir DIR\n"
+            "  enrich        [PATHS...], -o DIR, --force-cover"
         ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -419,6 +420,29 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Directory for downloaded/uploaded audio staging (default: {PROJECT_ROOT / 'samples'}).",
     )
 
+    enrich = subparsers.add_parser(
+        "enrich",
+        help="Enrich existing song folders with canonical title, artist, album, and 600x600 cover.jpg.",
+    )
+    enrich.add_argument(
+        "paths",
+        nargs="*",
+        type=Path,
+        help="Song directories to enrich (default: all song folders under --output-dir).",
+    )
+    enrich.add_argument(
+        "-o",
+        "--output-dir",
+        type=Path,
+        default=DEFAULT_OUTPUT_DIR,
+        help=f"Directory containing analyzed song folders (default: {DEFAULT_OUTPUT_DIR}).",
+    )
+    enrich.add_argument(
+        "--force-cover",
+        action="store_true",
+        help="Re-fetch and overwrite existing cover images.",
+    )
+
     run = subparsers.add_parser(
         "run",
         help="End-to-end: download (YouTube/Spotify URL) -> separate -> beats -> chords -> lyrics -> merge -> view.",
@@ -764,6 +788,49 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:  # noqa: BLE001
             print(f"Error: {exc}", file=sys.stderr)
             return 1
+        return 0
+
+    if args.command == "enrich":
+        import time
+
+        from vamp.metadata import enrich_song_bundle
+
+        if args.paths:
+            song_dirs = [p.expanduser().resolve() for p in args.paths]
+        else:
+            out_dir = args.output_dir.expanduser().resolve()
+            if not out_dir.is_dir():
+                print(f"Error: Output directory not found: {out_dir}", file=sys.stderr)
+                return 1
+            song_dirs = sorted(
+                (p for p in out_dir.iterdir() if p.is_dir() and (p / "song.json").is_file()),
+                key=lambda p: p.name,
+            )
+
+        if not song_dirs:
+            print("No song directories found to enrich.")
+            return 0
+
+        for idx, song_dir in enumerate(song_dirs):
+            if idx > 0:
+                time.sleep(1.0)
+            if not song_dir.is_dir():
+                print(f"Warning: skipping missing directory: {song_dir}", file=sys.stderr)
+                continue
+            try:
+                res = enrich_song_bundle(
+                    song_dir,
+                    force_cover=args.force_cover,
+                    write_song_json=True,
+                )
+                cover_flag = "yes" if res.get("cover_path") else "no"
+                print(
+                    f"{song_dir.name} -> {res.get('title') or '?'} | "
+                    f"{res.get('artist') or '?'} | {res.get('album') or '?'} | cover={cover_flag}",
+                    flush=True,
+                )
+            except Exception as exc:  # noqa: BLE001
+                print(f"{song_dir.name} -> ERROR: {exc}", file=sys.stderr)
         return 0
 
     if args.command == "run":

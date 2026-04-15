@@ -284,9 +284,13 @@ class TestVampServer(unittest.TestCase):
             self.assertTrue(songs[0]["has_cover"])
             self.assertFalse(songs[0]["has_audio"])
             self.assertIsNone(songs[0]["audio_filename"])
+            self.assertRegex(songs[0]["version"], r"^[0-9a-f]{64}$")
+            self.assertTrue(songs[0]["updated_at"].endswith("Z"))
             self.assertTrue(songs[1]["has_audio"])
             self.assertEqual(songs[1]["audio_filename"], "Zed - Beta.wav")
             self.assertFalse(songs[1]["has_cover"])
+            self.assertRegex(songs[1]["version"], r"^[0-9a-f]{64}$")
+            self.assertTrue(songs[1]["updated_at"].endswith("Z"))
 
             rj = client.get("/songs/Zed - Beta/song.json")
             self.assertEqual(rj.status_code, 200)
@@ -323,9 +327,12 @@ class TestVampServer(unittest.TestCase):
         audio_bytes = b"RIFF" + b"\x00" * 500
         cover_bytes = b"\x89PNG\r\n\x1a\n"
 
-        def fake_pipeline(target, *, output_dir, samples_dir, title=None, language=None, lyrics_file=None,
+        captured_artist: list[str | None] = []
+
+        def fake_pipeline(target, *, output_dir, samples_dir, title=None, artist=None, language=None, lyrics_file=None,
                           open_viewer=False, force=False, progress_cb=None):
             assert not open_viewer
+            captured_artist.append(artist)
             for stage, pct, msg in (
                 ("downloading", 10, "dl"),
                 ("separating", 25, "sep"),
@@ -364,6 +371,7 @@ class TestVampServer(unittest.TestCase):
             res = client.post("/analyze", json={
                 "url": "https://youtu.be/dQw4w9WgXcQ",
                 "title": "Demo Track",
+                "artist": "Demo Artist",
                 "language": "en",
                 "force": False,
             })
@@ -404,15 +412,17 @@ class TestVampServer(unittest.TestCase):
             rc = client.get(f"/jobs/{job_id}/cover")
             self.assertEqual(rc.status_code, 200)
             self.assertEqual(rc.content, cover_bytes)
+            self.assertEqual(captured_artist, ["Demo Artist"])
 
     def test_analyze_multipart_upload_and_409_while_running(self) -> None:
         gate = threading.Event()
         captured: dict = {}
 
-        def blocking_pipeline(target, *, output_dir, samples_dir, title=None, language=None, lyrics_file=None,
+        def blocking_pipeline(target, *, output_dir, samples_dir, title=None, artist=None, language=None, lyrics_file=None,
                               open_viewer=False, force=False, progress_cb=None):
             captured["target"] = Path(target)
             captured["lyrics_file"] = Path(lyrics_file) if lyrics_file else None
+            captured["artist"] = artist
             captured["language"] = language
             captured["force"] = force
             if progress_cb:
@@ -440,7 +450,7 @@ class TestVampServer(unittest.TestCase):
                     "audio": ("my song.wav", b"AUDIO_DATA_123456", "audio/wav"),
                     "lyrics": ("words.txt", b"hello world\n", "text/plain"),
                 },
-                data={"title": "My Upload", "language": "hi", "force": "true"},
+                data={"title": "My Upload", "artist": "Upload Artist", "language": "hi", "force": "true"},
             )
             self.assertEqual(res.status_code, 202)
             job_id = res.json()["job_id"]
@@ -461,6 +471,7 @@ class TestVampServer(unittest.TestCase):
             self.assertIn("uploads", captured["target"].parts)
             self.assertEqual(captured["target"].read_bytes(), b"AUDIO_DATA_123456")
             self.assertEqual(captured["lyrics_file"].read_bytes(), b"hello world\n")
+            self.assertEqual(captured["artist"], "Upload Artist")
             self.assertEqual(captured["language"], "hi")
             self.assertTrue(captured["force"])
 
@@ -515,7 +526,20 @@ class TestVampServer(unittest.TestCase):
         (song_dir / "lyrics.json").write_text(json.dumps({"language": "en", "segments": []}))
 
         seen: list[tuple[str, int]] = []
-        with mock.patch("vamp.merge.format_chord_sheet", return_value=""):
+        with (
+            mock.patch("vamp.merge.format_chord_sheet", return_value=""),
+            mock.patch(
+                "vamp.metadata.enrich_song_bundle",
+                return_value={
+                    "title": "Track",
+                    "artist": "Artist",
+                    "album": None,
+                    "cover_saved": False,
+                    "cover_path": None,
+                    "itunes_hit": False,
+                },
+            ),
+        ):
             run_pipeline(
                 str(audio),
                 output_dir=self.outputs,
@@ -533,8 +557,39 @@ class TestVampServer(unittest.TestCase):
                 ("chords", 70),
                 ("lyrics", 85),
                 ("merging", 95),
+                ("merging", 96),
             ],
         )
+
+    def test_metadata_probe_endpoint(self) -> None:
+        app = create_app(output_dir=self.outputs, samples_dir=self.samples)
+        with _LiveServer(app) as client:
+            bad = client.post("/metadata/probe", json={})
+            self.assertEqual(bad.status_code, 400)
+
+            with mock.patch(
+                "vamp.server.probe_metadata",
+                return_value={"title": "Another Love", "artist": "Tom Odell", "album": "Long Way Down"},
+            ) as mock_probe:
+                res = client.post("/metadata/probe", json={"url": "https://youtu.be/YKMFQRqz_xM"})
+                self.assertEqual(res.status_code, 200)
+                self.assertEqual(
+                    res.json(),
+                    {"title": "Another Love", "artist": "Tom Odell", "album": "Long Way Down"},
+                )
+                mock_probe.assert_called_once_with(target_url="https://youtu.be/YKMFQRqz_xM")
+
+            # Multipart audio upload parses filename fallback and deletes temp dir.
+            r_audio = client.post(
+                "/metadata/probe",
+                files={"audio": ("Radiohead - Creep (Official Video).mp3", b"ID3fake", "audio/mpeg")},
+            )
+            self.assertEqual(r_audio.status_code, 200)
+            self.assertEqual(r_audio.json(), {"title": "Creep", "artist": "Radiohead", "album": None})
+            uploads_dir = self.samples / "uploads"
+            if uploads_dir.is_dir():
+                leftovers = [p for p in uploads_dir.iterdir() if p.name.startswith("probe_")]
+                self.assertEqual(leftovers, [])
 
     def test_real_outputs_catalog(self) -> None:
         repo_outputs = Path(__file__).resolve().parents[1] / "outputs"
@@ -555,6 +610,10 @@ class TestVampServer(unittest.TestCase):
         self.assertEqual(args.command, "serve")
         self.assertEqual(args.host, "127.0.0.1")
         self.assertEqual(args.port, 9000)
+
+        enrich_args = build_parser().parse_args(["enrich", "--force-cover"])
+        self.assertEqual(enrich_args.command, "enrich")
+        self.assertTrue(enrich_args.force_cover)
 
 
 if __name__ == "__main__":

@@ -14,11 +14,13 @@ import logging
 import mimetypes
 import queue
 import re
+import shutil
 import socket
 import threading
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +32,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Route
 
 from vamp import __version__
+from vamp.metadata import compute_bundle_version, find_audio_file, find_cover_file, probe_metadata
 from vamp.pipeline import DEFAULT_OUTPUT_DIR, DEFAULT_SAMPLES_DIR, run_pipeline
 from vamp.viewer import _guess_audio_mime
 
@@ -89,29 +92,11 @@ def _resolve_song_dir(output_dir: Path, slug: str) -> tuple[Path | None, str | N
 
 
 def _find_cover(song_dir: Path) -> Path | None:
-    for name in _COVER_NAMES:
-        candidate = song_dir / name
-        if candidate.is_file():
-            return candidate
-    return None
+    return find_cover_file(song_dir)
 
 
 def _find_audio(song_dir: Path, song_data: dict[str, Any] | None = None) -> Path | None:
-    if song_data:
-        embedded = song_data.get("audio_path")
-        if embedded:
-            embedded_path = Path(str(embedded))
-            if embedded_path.is_file():
-                return embedded_path.resolve()
-
-    for candidate in sorted(song_dir.iterdir(), key=lambda p: p.name.lower()):
-        if (
-            candidate.is_file()
-            and candidate.suffix.lower() in _AUDIO_EXTS
-            and candidate.name.lower() not in _STEM_NAMES
-        ):
-            return candidate.resolve()
-    return None
+    return find_audio_file(song_dir, song_data)
 
 
 def _load_song_json(song_dir: Path) -> dict[str, Any] | None:
@@ -131,16 +116,24 @@ def _song_summary(song_dir: Path, song_data: dict[str, Any]) -> dict[str, Any]:
     artist = song_data.get("artist")
     if not artist and " - " in slug:
         artist = slug.split(" - ", 1)[0].strip() or None
+    song_json = song_dir / "song.json"
+    updated_at: str | None = None
+    if song_json.is_file():
+        mtime = song_json.stat().st_mtime
+        updated_at = datetime.fromtimestamp(mtime, tz=timezone.utc).isoformat().replace("+00:00", "Z")
     return {
         "slug": slug,
         "title": song_data.get("title") or slug,
         "artist": artist,
+        "album": song_data.get("album"),
         "key": song_data.get("key"),
         "bpm": song_data.get("bpm"),
         "capo": song_data.get("capo"),
         "has_audio": audio is not None,
         "audio_filename": audio.name if audio is not None else None,
         "has_cover": cover is not None,
+        "updated_at": updated_at,
+        "version": compute_bundle_version(song_dir, song_data),
     }
 
 
@@ -248,6 +241,7 @@ class _Job:
     id: str
     target: str
     title: str | None = None
+    artist: str | None = None
     language: str | None = None
     lyrics_file: Path | None = None
     force: bool = False
@@ -340,6 +334,7 @@ class _JobManager:
         job_id: str,
         target: str,
         title: str | None = None,
+        artist: str | None = None,
         language: str | None = None,
         lyrics_file: Path | None = None,
         force: bool = False,
@@ -350,6 +345,7 @@ class _JobManager:
             id=job_id,
             target=target,
             title=title,
+            artist=artist,
             language=language,
             lyrics_file=lyrics_file,
             force=force,
@@ -447,6 +443,7 @@ class _JobManager:
                 output_dir=self.output_dir,
                 samples_dir=self.samples_dir,
                 title=job.title,
+                artist=job.artist,
                 language=job.language,
                 lyrics_file=job.lyrics_file,
                 open_viewer=False,
@@ -535,6 +532,7 @@ def create_app(
 
         target: str | None = None
         title: str | None = None
+        artist: str | None = None
         language: str | None = None
         lyrics_file: Path | None = None
         force = False
@@ -544,8 +542,10 @@ def create_app(
             form = await request.form()
             try:
                 raw_title = form.get("title")
+                raw_artist = form.get("artist")
                 raw_lang = form.get("language")
                 title = str(raw_title).strip() or None if isinstance(raw_title, str) else None
+                artist = str(raw_artist).strip() or None if isinstance(raw_artist, str) else None
                 language = str(raw_lang).strip() or None if isinstance(raw_lang, str) else None
                 force = _parse_bool(form.get("force"))
 
@@ -586,8 +586,10 @@ def create_app(
             if isinstance(raw_url, str) and raw_url.strip():
                 target = raw_url.strip()
             raw_title = body.get("title")
+            raw_artist = body.get("artist")
             raw_lang = body.get("language")
             title = str(raw_title).strip() or None if isinstance(raw_title, str) else None
+            artist = str(raw_artist).strip() or None if isinstance(raw_artist, str) else None
             language = str(raw_lang).strip() or None if isinstance(raw_lang, str) else None
             force = _parse_bool(body.get("force"))
 
@@ -601,12 +603,62 @@ def create_app(
             job_id=job_id,
             target=target,
             title=title,
+            artist=artist,
             language=language,
             lyrics_file=lyrics_file,
             force=force,
             uploaded_by_client=uploaded_by_client,
         )
         return JSONResponse({"job_id": job_id, "status": "queued"}, status_code=202)
+
+    async def metadata_probe(request: Request) -> JSONResponse:
+        content_type = request.headers.get("content-type", "").lower()
+
+        if "multipart/form-data" in content_type or "application/x-www-form-urlencoded" in content_type:
+            form = await request.form()
+            probe_dir: Path | None = None
+            try:
+                audio_field = form.get("audio")
+                url_field = form.get("url")
+                if audio_field is not None and hasattr(audio_field, "read") and getattr(audio_field, "filename", None):
+                    orig_name = str(audio_field.filename)
+                    safe_name = _sanitize_filename(orig_name, "audio.bin")
+                    probe_dir = samp_dir / "uploads" / f"probe_{uuid.uuid4().hex[:12]}"
+                    dest = probe_dir / safe_name
+                    await _save_upload(audio_field, dest)
+                    result = await asyncio.to_thread(
+                        probe_metadata,
+                        audio_path=dest,
+                        filename=orig_name,
+                    )
+                    return JSONResponse(result)
+                if isinstance(url_field, str) and url_field.strip():
+                    result = await asyncio.to_thread(probe_metadata, target_url=url_field.strip())
+                    return JSONResponse(result)
+                return JSONResponse(
+                    {"error": "Provide either an uploaded 'audio' file or a 'url'."},
+                    status_code=400,
+                )
+            finally:
+                await form.close()
+                if probe_dir is not None:
+                    shutil.rmtree(probe_dir, ignore_errors=True)
+
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            return JSONResponse({"error": "Invalid JSON body."}, status_code=400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "Expected a JSON object."}, status_code=400)
+
+        raw_url = body.get("url")
+        if not isinstance(raw_url, str) or not raw_url.strip():
+            return JSONResponse(
+                {"error": "Provide either an uploaded 'audio' file or a 'url'."},
+                status_code=400,
+            )
+        result = await asyncio.to_thread(probe_metadata, target_url=raw_url.strip())
+        return JSONResponse(result)
 
     async def job_events(request: Request) -> Response:
         job_id = request.path_params["job_id"]
@@ -767,6 +819,7 @@ def create_app(
     routes = [
         Route("/health", health, methods=["GET"]),
         Route("/analyze", analyze, methods=["POST"]),
+        Route("/metadata/probe", metadata_probe, methods=["POST"]),
         Route("/jobs/{job_id}/events", job_events, methods=["GET"]),
         Route("/jobs/{job_id}/bundle", job_bundle, methods=["GET"]),
         Route("/jobs/{job_id}/audio", job_audio, methods=["GET", "HEAD"]),
