@@ -2178,86 +2178,92 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 2, 10, 8),
-              child: Row(
-                children: [
-                  Flexible(
-                    child: ValueListenableBuilder<double>(
-                      valueListenable: _audio.positionSeconds,
-                      builder: (context, pos, _) {
-                        return FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            '${_formatClock(pos)} / ${_formatClock(duration)}',
-                            style: chordiMonoStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: colors.muted,
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  _TransportIconButton(
-                    tooltip: 'Back 5 seconds',
-                    icon: Icons.replay_5_rounded,
-                    colors: colors,
-                    enabled: hasAudio,
-                    onPressed: () => unawaited(_audio.skipBy(-5)),
-                  ),
-                  const SizedBox(width: 2),
-                  ValueListenableBuilder<bool>(
-                    valueListenable: _audio.isPlaying,
-                    builder: (context, playing, _) {
-                      return Material(
-                        color: hasAudio ? colors.accent : colors.elevated,
-                        shape: const CircleBorder(),
-                        child: InkWell(
-                          onTap: hasAudio
-                              ? () => unawaited(_audio.togglePlayPause())
-                              : null,
-                          customBorder: const CircleBorder(),
-                          child: SizedBox(
-                            width: 42,
-                            height: 42,
-                            child: Icon(
-                              playing
-                                  ? Icons.pause_rounded
-                                  : Icons.play_arrow_rounded,
-                              size: 24,
-                              color: hasAudio ? colors.onAccent : colors.muted,
-                            ),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final maxTimestampWidth =
+                      math.max(48.0, (constraints.maxWidth - 150.0) / 2 - 4.0);
+                  return Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: ConstrainedBox(
+                          constraints:
+                              BoxConstraints(maxWidth: maxTimestampWidth),
+                          child: ValueListenableBuilder<double>(
+                            valueListenable: _audio.positionSeconds,
+                            builder: (context, pos, _) {
+                              return FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  '${_formatClock(pos)} / ${_formatClock(duration)}',
+                                  style: chordiMonoStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: colors.muted,
+                                  ),
+                                ),
+                              );
+                            },
                           ),
                         ),
-                      );
-                    },
-                  ),
-                  const SizedBox(width: 2),
-                  _TransportIconButton(
-                    tooltip: 'Forward 5 seconds',
-                    icon: Icons.forward_5_rounded,
-                    colors: colors,
-                    enabled: hasAudio,
-                    onPressed: () => unawaited(_audio.skipBy(5)),
-                  ),
-                  const SizedBox(width: 4),
-                  _TransportPillButton(
-                    label: 'A-B',
-                    colors: colors,
-                    highlighted: hasLoop,
-                    onTap: _handleTransportLoopButton,
-                  ),
-                  const SizedBox(width: 6),
-                  _TransportPillButton(
-                    label: '${_overrides.speed.toStringAsFixed(2)}x',
-                    colors: colors,
-                    highlighted: (_overrides.speed - 1.0).abs() > 0.01,
-                    onTap: _cycleSpeed,
-                    onLongPress: _openSpeedSheet,
-                  ),
-                ],
+                      ),
+                      Row(
+                        key: const ValueKey('transport_controls_center'),
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          ValueListenableBuilder<bool>(
+                            valueListenable: _audio.isPlaying,
+                            builder: (context, playing, _) {
+                              return Material(
+                                color:
+                                    hasAudio ? colors.accent : colors.elevated,
+                                shape: const CircleBorder(),
+                                child: InkWell(
+                                  onTap: hasAudio
+                                      ? () =>
+                                          unawaited(_audio.togglePlayPause())
+                                      : null,
+                                  customBorder: const CircleBorder(),
+                                  child: SizedBox(
+                                    width: 42,
+                                    height: 42,
+                                    child: Icon(
+                                      playing
+                                          ? Icons.pause_rounded
+                                          : Icons.play_arrow_rounded,
+                                      size: 24,
+                                      color: hasAudio
+                                          ? colors.onAccent
+                                          : colors.muted,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          _TransportPillButton(
+                            label: 'A-B',
+                            colors: colors,
+                            highlighted: hasLoop,
+                            onTap: _handleTransportLoopButton,
+                          ),
+                          const SizedBox(width: 6),
+                          _TransportPillButton(
+                            label: '${_overrides.speed.toStringAsFixed(2)}x',
+                            colors: colors,
+                            highlighted: (_overrides.speed - 1.0).abs() > 0.01,
+                            onTap: _cycleSpeed,
+                            onLongPress: _openSpeedSheet,
+                          ),
+                        ],
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
           ],
@@ -2365,38 +2371,6 @@ class _TelemetrySegment extends StatelessWidget {
   }
 }
 
-class _TransportIconButton extends StatelessWidget {
-  const _TransportIconButton({
-    required this.tooltip,
-    required this.icon,
-    required this.colors,
-    required this.enabled,
-    required this.onPressed,
-  });
-
-  final String tooltip;
-  final IconData icon;
-  final ChordiColors colors;
-  final bool enabled;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 34,
-      height: 34,
-      child: IconButton(
-        tooltip: tooltip,
-        padding: EdgeInsets.zero,
-        onPressed: enabled ? onPressed : null,
-        icon: Icon(icon, size: 22),
-        color: colors.ink,
-        disabledColor: colors.muted.withValues(alpha: 0.4),
-      ),
-    );
-  }
-}
-
 class _TransportPillButton extends StatelessWidget {
   const _TransportPillButton({
     required this.label,
@@ -2422,7 +2396,7 @@ class _TransportPillButton extends StatelessWidget {
         onLongPress: onLongPress,
         borderRadius: BorderRadius.circular(7),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
           decoration: BoxDecoration(
             color: highlighted ? colors.accentSoft : colors.elevated,
             borderRadius: BorderRadius.circular(7),

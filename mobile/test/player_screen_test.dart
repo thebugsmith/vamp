@@ -284,6 +284,17 @@ void main() {
     expect(find.text('Test Artist'), findsOneWidget);
     expect(find.text('No audio file - chart view only'), findsOneWidget);
 
+    // Five-second skip buttons are removed and transport controls are centered.
+    expect(find.byTooltip('Back 5 seconds'), findsNothing);
+    expect(find.byTooltip('Forward 5 seconds'), findsNothing);
+    expect(find.byIcon(Icons.replay_5_rounded), findsNothing);
+    expect(find.byIcon(Icons.forward_5_rounded), findsNothing);
+    final centerControls = find.byKey(
+      const ValueKey('transport_controls_center'),
+    );
+    expect(centerControls, findsOneWidget);
+    expect(tester.getCenter(centerControls).dx, closeTo(390 / 2, 1.0));
+
     // Telemetry strip segments.
     expect(find.text('KEY G'), findsOneWidget);
     expect(find.text('CAPO 0'), findsOneWidget);
