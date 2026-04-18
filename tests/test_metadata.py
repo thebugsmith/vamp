@@ -38,6 +38,30 @@ class TestMetadata(unittest.TestCase):
         self.assertEqual(clean_video_title("Some Song [Lyric Video]"), "Some Song")
         self.assertEqual(clean_video_title("Track (Official Music Video) | Label"), "Track")
         self.assertEqual(clean_video_title("AC⧸DC Live"), "AC/DC Live")
+        self.assertEqual(
+            clean_video_title(
+                "Full Video: Tum Se Hi | Jab We Met | Kareena Kapoor, Shahid Kapoor | Pritam | Mohit Chauhan"
+            ),
+            "Tum Se Hi",
+        )
+
+    def test_parse_description_credits_for_label_uploads(self) -> None:
+        from vamp.metadata import _parse_description_credits
+
+        desc = (
+            'Presenting the full video of the song "Tum Se Hi".\n\n'
+            "Song - Tum Se Hi\n"
+            "Movie  - Jab We Met\n"
+            "Singer - Mohit Chauhan\n"
+            "Lyricist - Irshad Kamil\n"
+            "Music Director - Pritam\n"
+            "Artist - Kareena Kapoor, Shahid Kapoor\n"
+        )
+        credits = _parse_description_credits(desc)
+        self.assertEqual(credits["song"], "Tum Se Hi")
+        self.assertEqual(credits["movie"], "Jab We Met")
+        self.assertEqual(credits["singer"], "Mohit Chauhan")
+        self.assertEqual(credits["music director"], "Pritam")
 
     def test_extract_youtube_id(self) -> None:
         self.assertEqual(extract_youtube_id("Another Love [YKMFQRqz_xM].webm"), "YKMFQRqz_xM")

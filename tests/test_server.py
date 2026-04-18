@@ -595,12 +595,16 @@ class TestVampServer(unittest.TestCase):
         repo_outputs = Path(__file__).resolve().parents[1] / "outputs"
         if not repo_outputs.is_dir():
             self.skipTest("repo outputs/ missing")
+        expected = sum(
+            1 for d in repo_outputs.iterdir() if d.is_dir() and (d / "song.json").is_file()
+        )
+        self.assertGreaterEqual(expected, 14)
         app = create_app(output_dir=repo_outputs, samples_dir=self.samples)
         with _LiveServer(app) as client:
             h = client.get("/health").json()
             s = client.get("/songs").json()["songs"]
-            self.assertEqual(h["songs_count"], 14)
-            self.assertEqual(len(s), 14)
+            self.assertEqual(h["songs_count"], expected)
+            self.assertEqual(len(s), expected)
             self.assertEqual([x["slug"] for x in s], sorted(x["slug"] for x in s))
 
     def test_cli_serve_parser(self) -> None:

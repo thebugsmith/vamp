@@ -43,6 +43,19 @@ try:
         transcribe_kwargs["language"] = forced_lang
     result = asr.transcribe(audio, **transcribe_kwargs)
     lang = forced_lang or result["language"]
+    if not forced_lang and lang == "ur":
+        # Hindi songs are frequently misdetected as Urdu. Retry with Hindi so
+        # transcription stays Devanagari and romanizes to readable Hinglish.
+        print("[lyrics] Auto-detected Urdu; retrying transcription with Hindi.", flush=True)
+        del asr
+        asr = None
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        forced_lang = "hi"
+        asr = whisperx.load_model(model_name, device, compute_type=compute_type, language="hi")
+        result = asr.transcribe(audio, batch_size=batch_size, language="hi")
+        lang = "hi"
     segments = result["segments"]
 finally:
     del asr

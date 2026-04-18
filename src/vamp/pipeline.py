@@ -392,11 +392,35 @@ def run_pipeline(
     # prevent Whisper from auto-translating Hindi songs into English.
     _report("lyrics", 85, "Fetching and aligning lyrics")
     resolved_lyrics_file: Path | None = lyrics_file.expanduser().resolve() if lyrics_file else None
+    lyrics_track = (
+        title
+        or resolved_track
+        or (yt_meta.get("title") if yt_meta else None)
+        or tag_title
+        or parsed_track
+        or clean_stem
+    )
+    lyrics_artist = (
+        artist
+        or resolved_artist
+        or (yt_meta.get("artist") if yt_meta else None)
+        or tag_artist
+        or parsed_artist
+    )
+    lyrics_album = yt_meta.get("album") if yt_meta else None
     if resolved_lyrics_file is None and auto_lyrics:
         lyrics_txt = song_dir / "lyrics.txt"
         try:
+            lyrics_query = spotify_query or (
+                f"{lyrics_artist} {lyrics_track}"
+                if lyrics_artist and lyrics_track
+                else (lyrics_track or lyrics_artist or clean_stem)
+            )
             fetched = fetch_lyrics(
-                spotify_query or title or clean_stem,
+                lyrics_query,
+                track=lyrics_track or None,
+                artist=lyrics_artist or None,
+                album=lyrics_album,
                 audio_path=audio_path,
                 output_path=lyrics_txt,
             )
@@ -411,12 +435,25 @@ def run_pipeline(
             print("Warning: No LRCLIB match found; using WhisperX lyrics.", file=sys.stderr)
 
     effective_language = language
-    if effective_language is None and resolved_lyrics_file and resolved_lyrics_file.is_file():
-        from vamp.romanize import contains_devanagari
+    if effective_language is None:
+        lyrics_hint_lang: str | None = None
+        if resolved_lyrics_file and resolved_lyrics_file.is_file():
+            from vamp.romanize import contains_devanagari, looks_like_hinglish
 
-        if contains_devanagari(resolved_lyrics_file.read_text(encoding="utf-8", errors="replace")):
-            effective_language = "hi"
-            print("[lyrics] Detected Devanagari lyrics; setting WhisperX language to 'hi'")
+            lyrics_text = resolved_lyrics_file.read_text(encoding="utf-8", errors="replace")
+            if contains_devanagari(lyrics_text):
+                lyrics_hint_lang = "hi"
+                print("[lyrics] Detected Devanagari lyrics; setting WhisperX language to 'hi'")
+            elif looks_like_hinglish(lyrics_text):
+                lyrics_hint_lang = "hi"
+                print("[lyrics] Detected Hinglish lyrics; setting WhisperX language to 'hi'")
+        if lyrics_hint_lang:
+            effective_language = lyrics_hint_lang
+        elif yt_meta and yt_meta.get("language"):
+            yt_lang = str(yt_meta.get("language")).strip().lower()
+            if 2 <= len(yt_lang) <= 5:
+                effective_language = yt_lang
+                print(f"[lyrics] Using YouTube language hint: '{yt_lang}'")
 
     # 6. WhisperX word timestamps.
     if lyrics_json.is_file() and not force:

@@ -42,6 +42,10 @@ _NOISE_TRAILING_RE = re.compile(
     re.IGNORECASE,
 )
 _PIPE_SPLIT_RE = re.compile(r"[|｜¦]")
+_PREFIX_NOISE_RE = re.compile(
+    r"^\s*(?:full\s+video|official\s+video|official\s+audio|music\s+video|video\s+song|lyrical\s+video|lyric\s+video|song)\s*[:\-–—]\s*",
+    re.IGNORECASE,
+)
 _TRAILING_PAREN_RE = re.compile(r"\s*(?:\([^)]*\)|\[[^\]]*\])\s*$")
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 _MULTI_ARTIST_SEP_RE = re.compile(r"(?:&|,|\bfeat\.?\b|\bft\.?\b)", re.IGNORECASE)
@@ -97,6 +101,7 @@ def clean_video_title(raw: str | None) -> str:
     s = s.replace("⧸", "/")
     s = _YT_BRACKET_SUFFIX_RE.sub("", s)
     s = _PIPE_SPLIT_RE.split(s)[0]
+    s = _PREFIX_NOISE_RE.sub("", s.strip())
     s = _NOISE_BRACKET_RE.sub("", s)
     s = _NOISE_TRAILING_RE.sub("", s)
     s = re.sub(r"\s+", " ", s).strip(" -–—")
@@ -217,9 +222,27 @@ def compute_bundle_version(song_dir: Path | str, song_data: dict[str, Any] | Non
     return hashlib.sha256(payload).hexdigest()
 
 
+def _parse_description_credits(description: str) -> dict[str, str]:
+    """Extract structured credit lines like `Song - Tum Se Hi` / `Singer - ...`."""
+    credits: dict[str, str] = {}
+    if not description:
+        return credits
+    for raw_line in description.splitlines():
+        m = re.match(r"^\s*([A-Za-z][A-Za-z &/.-]{0,30}?)\s*[-–—:]\s*(.+?)\s*$", raw_line)
+        if not m:
+            continue
+        key = re.sub(r"\s+", " ", m.group(1).strip().lower())
+        val = m.group(2).strip()
+        if key and val and key not in credits:
+            credits[key] = val
+    return credits
+
+
 def get_yt_metadata(url_or_video_id: str | None, *, timeout: float = 30.0) -> dict[str, Any] | None:
     """Query yt-dlp for YouTube music metadata and thumbnail URL.
 
+    Parses structured description credit lines (`Song`, `Movie`, `Singer`,
+    `Music Director`) for label uploads where YouTube Music tags are missing.
     Never raises; returns None on failure or timeout.
     """
     if not url_or_video_id:
@@ -246,11 +269,7 @@ def get_yt_metadata(url_or_video_id: str | None, *, timeout: float = 30.0) -> di
             base_cmd
             + ["--no-playlist", "--no-warnings", "--skip-download"]
             + _js_runtime_args()
-            + [
-                "--print",
-                "%(track)s\t%(artist)s\t%(album)s\t%(title)s\t%(uploader)s\t%(thumbnail)s",
-                target,
-            ]
+            + ["--dump-single-json", target]
         )
         res = subprocess.run(
             cmd,
@@ -262,53 +281,77 @@ def get_yt_metadata(url_or_video_id: str | None, *, timeout: float = 30.0) -> di
         if res.returncode != 0:
             return None
 
-        lines = [ln for ln in res.stdout.splitlines() if "\t" in ln]
-        if not lines:
+        raw_json = res.stdout.strip()
+        if not raw_json:
             return None
-        parts = lines[-1].split("\t")
-        if len(parts) < 6:
+        start = raw_json.find("{")
+        if start > 0:
+            raw_json = raw_json[start:]
+        info = json.loads(raw_json)
+        if not isinstance(info, dict):
             return None
 
-        track = _clean_optional_str(parts[0])
-        artist = _clean_optional_str(parts[1])
-        album = _clean_optional_str(parts[2])
-        raw_title = _clean_optional_str(parts[3])
-        uploader = _clean_optional_str(parts[4])
-        thumbnail = _clean_optional_str(parts[5])
+        raw_track = _clean_optional_str(info.get("track"))
+        raw_artist = _clean_optional_str(info.get("artist"))
+        raw_album = _clean_optional_str(info.get("album"))
+        raw_title = _clean_optional_str(info.get("title"))
+        uploader = _clean_optional_str(info.get("uploader"))
+        thumbnail = _clean_optional_str(info.get("thumbnail"))
+        language = _clean_optional_str(info.get("language"))
+        duration = info.get("duration")
+        description = info.get("description")
+        credits = _parse_description_credits(description if isinstance(description, str) else "")
+
+        credit_song = credits.get("song") or credits.get("track") or credits.get("title")
+        credit_singer = (
+            credits.get("singer")
+            or credits.get("singers")
+            or credits.get("vocals")
+            or credits.get("voice")
+        )
+        credit_album = credits.get("movie") or credits.get("album") or credits.get("film")
+        credit_music_dir = credits.get("music director") or credits.get("music") or credits.get("composer")
+        credit_artist = credits.get("artist")
 
         clean_uploader = _TOPIC_SUFFIX_RE.sub("", uploader).strip() if uploader else None
         cleaned_title = clean_video_title(raw_title) if raw_title else None
 
         parsed_artist: str | None = None
         parsed_title: str | None = None
-        if (not track or not artist) and raw_title:
+        if (not raw_track or not raw_artist) and raw_title:
             raw_parts = [p.strip() for p in re.split(r"\s+[-–—]\s+", cleaned_title or "") if p.strip()]
             cu_norm = _normalize_text(clean_uploader) if clean_uploader else ""
             if len(raw_parts) >= 3 and cu_norm and _normalize_text(raw_parts[0]) == cu_norm:
                 parsed_artist = raw_parts[0]
                 parsed_title = raw_parts[-1]
-                if not album and len(raw_parts) == 3:
-                    album = raw_parts[1]
             elif len(raw_parts) >= 3 and cu_norm and _normalize_text(raw_parts[-1]) == cu_norm:
                 parsed_artist = raw_parts[-1]
                 parsed_title = raw_parts[0]
-                if not album and len(raw_parts) == 3:
-                    album = raw_parts[1]
             else:
                 parsed_artist, parsed_title = parse_song_hints(raw_title)
 
-        final_title = track or parsed_title or cleaned_title
-        final_artist = artist or parsed_artist or clean_uploader
+        final_title = raw_track or credit_song or parsed_title or cleaned_title
+        final_artist = (
+            raw_artist
+            or credit_singer
+            or parsed_artist
+            or credit_music_dir
+            or credit_artist
+            or clean_uploader
+        )
+        final_album = raw_album or credit_album
 
-        if not any((final_title, final_artist, album, thumbnail)):
+        if not any((final_title, final_artist, final_album, thumbnail)):
             return None
 
         return {
             "title": final_title,
             "artist": final_artist,
-            "album": album,
+            "album": final_album,
             "thumbnail": thumbnail,
             "uploader": uploader,
+            "language": language,
+            "duration": float(duration) if isinstance(duration, (int, float)) else None,
         }
     except Exception:  # noqa: BLE001
         return None

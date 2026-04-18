@@ -40,6 +40,14 @@ class TestRomanize(unittest.TestCase):
         self.assertEqual(romanize_text("इंतज़ार"), "intzaar")
         self.assertEqual(romanize_text("बेक़रार"), "beqraar")
 
+    def test_looks_like_hinglish(self) -> None:
+        from vamp.romanize import looks_like_hinglish
+
+        self.assertTrue(looks_like_hinglish("Na hai yeh paana, na khona hi hai\nTera na hona jaane"))
+        self.assertFalse(
+            looks_like_hinglish("Is this the real life? Is this just fantasy? Caught in a landslide")
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

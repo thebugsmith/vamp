@@ -97,10 +97,38 @@ NUKTA_CONSONANTS: dict[str, str] = {
 
 _LABIAL_CONSONANTS = {"प", "फ", "ब", "भ", "म"}
 
+# Distinctive romanized Hindi words used to tell Hinglish lyrics from English.
+_HINGLISH_HINTS = frozenset({
+    "hai", "hain", "hoon", "ho", "tum", "tumse", "tumhe", "teri", "tera", "tere",
+    "meri", "mera", "mere", "mujhe", "mujh", "mujhko", "tujhe", "tujh", "tujhko",
+    "kya", "kyun", "kyu", "nahi", "nahin", "naa", "yeh", "woh", "mein", "hum",
+    "dil", "pyar", "pyaar", "mohabbat", "ishq", "jaan", "jaane", "jaana", "kabhi",
+    "abhi", "kuch", "sajna", "sajni", "sanam", "piya", "balma", "raha", "rahe",
+    "rahi", "gaya", "gayi", "gaye", "tha", "thi", "apna", "apni", "apne",
+    "uska", "uski", "uske", "baatein", "raatein", "aankhen", "aankhon", "baahon",
+    "zindagi", "sapna", "sapne", "deewana", "tanha", "yaad", "chalo", "karta",
+    "karti", "kare", "kaise", "kaisa", "kaisi", "kahan", "yahaan", "wahaan",
+    "phir", "fir", "wala", "wali", "wale", "bana", "bani", "lagta", "lagti",
+    "lage", "milta", "milti", "jaata", "jaati", "jaate", "aata", "aati", "aate",
+    "hota", "hoti", "hote", "suno", "dekho", "dilse", "haan",
+})
+_WORD_RE = re.compile(r"[A-Za-z]+")
+
 
 def contains_devanagari(text: str) -> bool:
     """Return True if text contains any Devanagari code point."""
     return bool(DEVANAGARI_RE.search(text))
+
+
+def looks_like_hinglish(text: str) -> bool:
+    """Heuristic: return True if romanized text looks like Hindi/Hinglish lyrics."""
+    tokens = [tok.lower() for tok in _WORD_RE.findall(text)]
+    if len(tokens) < 4:
+        return False
+    hits = sum(1 for tok in tokens if tok in _HINGLISH_HINTS)
+    if hits >= 2:
+        return True
+    return len(tokens) >= 12 and (hits / len(tokens)) >= 0.06
 
 
 def _romanize_word(word: str) -> str:

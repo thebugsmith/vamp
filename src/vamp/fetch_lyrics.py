@@ -94,6 +94,7 @@ def _score_candidate(
     track: str,
     artist: str | None,
     duration: float | None,
+    album: str | None = None,
 ) -> float:
     if item.get("instrumental"):
         return -1.0
@@ -106,6 +107,7 @@ def _score_candidate(
     t_lower = track.lower()
     cand_track = str(item.get("trackName") or "").lower()
     cand_artist = str(item.get("artistName") or "").lower()
+    cand_album = str(item.get("albumName") or "").lower()
 
     if cand_track == t_lower:
         score += 5.0
@@ -129,6 +131,32 @@ def _score_candidate(
             if a_tokens:
                 score += 2.0 * (len(a_tokens & ca_tokens) / len(a_tokens))
 
+    # Prefer the original record over covers, remixes, lo-fi or live versions
+    # unless the user's hints explicitly ask for that version.
+    context_text = f"{t_lower} {album.lower() if album else ''}"
+    version_qualifiers = (
+        "lofi", "lo-fi", "lo fi", "remix", "sped up", "slowed", "reverb",
+        "nightcore", "cover", "karaoke", "instrumental", "piano", "lullaby",
+        "acoustic", "live",
+    )
+    cand_context = f"{cand_track} {cand_album}"
+    for qualifier in version_qualifiers:
+        if qualifier in cand_context and qualifier not in context_text:
+            score -= 2.0
+            break
+
+    # Album/movie hint (e.g. 'Jab We Met') disambiguates soundtrack versions.
+    if album:
+        album_tokens = {
+            tok for tok in re.findall(r"[a-z0-9]+", album.lower()) if tok not in {"the"}
+        }
+        if album_tokens:
+            matched = sum(1 for tok in album_tokens if tok in cand_context)
+            if matched == len(album_tokens):
+                score += 2.5
+            elif matched > 0:
+                score += 1.5 * (matched / len(album_tokens))
+
     if duration is not None and item.get("duration") is not None:
         diff = abs(float(item["duration"]) - float(duration))
         if diff <= 3.0:
@@ -148,6 +176,7 @@ def search_lrclib(
     track: str,
     artist: str | None = None,
     duration: float | None = None,
+    album: str | None = None,
     timeout: float = 15.0,
 ) -> dict | None:
     """Query LRCLIB for the best matching lyrics record.
@@ -199,7 +228,7 @@ def search_lrclib(
             if item_id in seen_ids:
                 continue
             seen_ids.add(item_id)
-            sc = _score_candidate(item, track=track, artist=artist, duration=duration)
+            sc = _score_candidate(item, track=track, artist=artist, duration=duration, album=album)
             if sc > best_score:
                 best_score = sc
                 best_item = item
@@ -240,6 +269,7 @@ def fetch_lyrics(
     *,
     track: str | None = None,
     artist: str | None = None,
+    album: str | None = None,
     audio_path: Path | str | None = None,
     output_path: Path | str | None = None,
     save_lrc: bool = False,
@@ -286,7 +316,7 @@ def fetch_lyrics(
             "cached": True,
         }
 
-    record = search_lrclib(track=track, artist=artist, duration=duration)
+    record = search_lrclib(track=track, artist=artist, duration=duration, album=album)
     if record is None:
         return None
 

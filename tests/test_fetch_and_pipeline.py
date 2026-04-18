@@ -7,6 +7,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from vamp.fetch_lyrics import parse_query_from_name
+from vamp.fetch_lyrics import _score_candidate
 from vamp.pipeline import (
     is_url,
     parse_spotify_track_id,
@@ -70,6 +71,31 @@ class TestFetchAndPipeline(unittest.TestCase):
         self.assertEqual(sanitize_dirname("AC/DC"), "AC-DC")
         self.assertEqual(song_folder_name("AC/DC", "Back In Black"), "AC-DC - Back In Black")
         self.assertEqual(song_folder_name(None, "Solo Track"), "Solo Track")
+
+    def test_lrclib_score_prefers_movie_album_over_lofi_versions(self) -> None:
+        movie_hit = {
+            "trackName": 'Tum Se Hi (From "Jab We Met")',
+            "artistName": "Mohit Chauhan",
+            "albumName": "Mohit Chauhan's Greatest Hits",
+            "duration": 321.0,
+            "plainLyrics": "Na hai yeh paana",
+            "syncedLyrics": "[00:01.00] Na hai yeh paana",
+        }
+        lofi_hit = {
+            "trackName": 'Tum Se Hi (From "Love In Lo-Fi Volume 1")',
+            "artistName": "Mohit Chauhan",
+            "albumName": 'Tum Se Hi (From "Love In Lo-Fi Volume 1")',
+            "duration": 278.0,
+            "plainLyrics": "ना है ये पाना",
+            "syncedLyrics": "[00:01.00] ना है ये पाना",
+        }
+        movie_score = _score_candidate(
+            movie_hit, track="Tum Se Hi", artist="Mohit Chauhan", duration=258.0, album="Jab We Met"
+        )
+        lofi_score = _score_candidate(
+            lofi_hit, track="Tum Se Hi", artist="Mohit Chauhan", duration=258.0, album="Jab We Met"
+        )
+        self.assertGreater(movie_score, lofi_score)
 
     def test_viewer_http11_range_streaming(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
