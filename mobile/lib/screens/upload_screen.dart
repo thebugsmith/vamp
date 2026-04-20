@@ -56,6 +56,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   String? _submittedLocalAudioPath;
   CancelToken? _jobCancelToken;
   StreamSubscription<AnalysisProgressEvent>? _sseSub;
+  bool _sseTerminalReceived = false;
 
   // Remote laptop library state
   List<RemoteSongSummary> _remoteSongs = const [];
@@ -358,6 +359,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     setState(() {
       _jobActive = true;
       _jobCancelToken = cancelToken;
+      _sseTerminalReceived = false;
       _jobStageLabel = isFile ? 'Uploading' : 'Downloading';
       _jobPct = 0;
       _jobMessage = isFile
@@ -402,10 +404,13 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
       if (!mounted || cancelToken.isCancelled) return;
       setState(() {
-        _jobStageLabel = 'Queued';
+        _jobStageLabel = 'Queued on laptop';
         _jobPct = 0;
-        _jobMessage = 'Listening for progress updates...';
+        _jobMessage = 'Analysis started on laptop. Waiting for progress...';
       });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Analysis started on laptop')),
+      );
 
       final stream = api.watchJobEvents(
         baseUrl,
@@ -416,6 +421,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         (event) async {
           if (!mounted) return;
           if (event.isError) {
+            _sseTerminalReceived = true;
             setState(() {
               _jobActive = false;
               _jobStageLabel = 'Error';
@@ -435,16 +441,19 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           });
 
           if (event.isDone) {
+            _sseTerminalReceived = true;
             await _finalizeCompletedJob(baseUrl, jobId, cancelToken);
           }
         },
         onError: (Object error) {
           if (!mounted || cancelToken.isCancelled) return;
-          setState(() {
-            _jobActive = false;
-            _jobStageLabel = 'Error';
-            _jobError = 'Lost connection to job stream: $error';
-          });
+          unawaited(_fallbackPollJob(baseUrl, jobId, cancelToken));
+        },
+        onDone: () {
+          if (!mounted || cancelToken.isCancelled) return;
+          if (_jobActive && !_sseTerminalReceived) {
+            unawaited(_fallbackPollJob(baseUrl, jobId, cancelToken));
+          }
         },
       );
     } on DioException catch (e) {
@@ -462,6 +471,56 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         _jobError = '$e';
       });
     }
+  }
+
+  Future<void> _fallbackPollJob(
+    String baseUrl,
+    String jobId,
+    CancelToken cancelToken,
+  ) async {
+    if (!mounted || cancelToken.isCancelled || !_jobActive) return;
+    final api = ref.read(laptopApiServiceProvider);
+    setState(() {
+      _jobStageLabel = 'Waiting for laptop';
+      _jobMessage = 'Progress stream interrupted. Checking job status...';
+    });
+
+    for (var attempt = 0; attempt < 120; attempt++) {
+      if (!mounted || cancelToken.isCancelled || !_jobActive) return;
+      try {
+        await api.fetchJobBundle(baseUrl, jobId);
+        if (!mounted || cancelToken.isCancelled) return;
+        await _finalizeCompletedJob(baseUrl, jobId, cancelToken);
+        return;
+      } on DioException catch (e) {
+        if (CancelToken.isCancel(e) || cancelToken.isCancelled || !mounted) return;
+        final status = e.response?.statusCode;
+        if (status == 404) {
+          setState(() {
+            _jobActive = false;
+            _jobStageLabel = 'Error';
+            _jobError = 'Job was not found on the laptop server.';
+          });
+          return;
+        }
+        // 409 means the job is still running; keep polling.
+      } catch (_) {
+        // Transient network errors: keep polling until the job completes.
+      }
+      await Future<void>.delayed(const Duration(seconds: 3));
+      if (!mounted || cancelToken.isCancelled || !_jobActive) return;
+      setState(() {
+        _jobMessage = 'Job still running on laptop. Checking status...';
+      });
+    }
+
+    if (!mounted || cancelToken.isCancelled || !_jobActive) return;
+    setState(() {
+      _jobActive = false;
+      _jobStageLabel = 'Error';
+      _jobError =
+          'Lost connection to laptop job. It may still be running on the laptop.';
+    });
   }
 
   Future<void> _finalizeCompletedJob(
@@ -555,6 +614,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     _sseSub?.cancel();
     _jobCancelToken = null;
     _sseSub = null;
+    _sseTerminalReceived = false;
     if (!silent && mounted) {
       setState(() {
         _jobActive = false;

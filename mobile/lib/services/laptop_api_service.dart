@@ -238,8 +238,12 @@ class LaptopApiService {
   static Stream<AnalysisProgressEvent> parseSseStream(
     Stream<List<int>> byteStream,
   ) async* {
-    final lineStream =
-        byteStream.transform(utf8.decoder).transform(const LineSplitter());
+    // Cast to Stream<List<int>> so runtime covariance never rejects utf8.decoder
+    // when the underlying stream emits Uint8List chunks (e.g. Dio ResponseBody).
+    final lineStream = byteStream
+        .cast<List<int>>()
+        .transform(utf8.decoder)
+        .transform(const LineSplitter());
     await for (final line in lineStream) {
       final event = parseSseLine(line);
       if (event == null) continue;

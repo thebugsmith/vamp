@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:chordi/models/song_overrides.dart';
 import 'package:chordi/services/laptop_api_service.dart';
@@ -242,6 +243,22 @@ void main() {
       expect(events.length, 1);
       expect(events.single.isError, isTrue);
       expect(events.single.error, 'Boom');
+    });
+
+    test('parseSseStream handles Uint8List chunks from Dio ResponseBody', () async {
+      final chunk = Uint8List.fromList(
+        utf8.encode(
+          'data: {"stage":"separating","progress":35,"message":"Separating stems"}\n\n'
+          'data: {"stage":"done","progress":100,"message":"Ready","slug":"A - B"}\n\n',
+        ),
+      );
+      final events = await LaptopApiService.parseSseStream(
+        Stream<Uint8List>.value(chunk),
+      ).toList();
+      expect(events.length, 2);
+      expect(events.first.stage, 'separating');
+      expect(events.first.pct, 35);
+      expect(events.last.isDone, isTrue);
     });
 
     test('RemoteSongSummary parses album, version and updated_at', () {
