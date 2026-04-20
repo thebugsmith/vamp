@@ -12,6 +12,7 @@ import 'package:chordi/widgets/chord_timeline_rail.dart';
 import 'package:chordi/widgets/fretboard_painter.dart';
 import 'package:chordi/widgets/telemetry_sheets.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -394,6 +395,48 @@ void main() {
     expect(find.text('KEY G'), findsOneWidget);
     expect(find.byType(FretboardDiagram), findsOneWidget);
     expect(find.byType(ChordTimelineRail), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Space key toggles play and pause on desktop', (tester) async {
+    final prefs = await createPrefs(isDarkMode: true);
+    final fakeAudio = _FakeAudioController();
+    addTearDown(fakeAudio.dispose);
+
+    final audioSong = sampleSong.copyWith(
+      audioPath: p.join(songDir.path, 'audio.mp3'),
+    );
+
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          home: PlayerScreen(
+            song: audioSong,
+            audioController: fakeAudio,
+          ),
+        ),
+      ),
+    );
+
+    for (var i = 0; i < 20 && find.text('KEY G').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+
+    expect(fakeAudio.isPlaying.value, isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    expect(fakeAudio.isPlaying.value, isTrue);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    expect(fakeAudio.isPlaying.value, isFalse);
     expect(tester.takeException(), isNull);
   });
 }

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
@@ -54,6 +55,10 @@ class _UniqueChordEntry {
   final String displayLabel;
   final String transposedHarte;
   final int eventId;
+}
+
+class _TogglePlayPauseIntent extends Intent {
+  const _TogglePlayPauseIntent();
 }
 
 class PlayerScreen extends ConsumerStatefulWidget {
@@ -785,31 +790,51 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final settings = ref.watch(appSettingsProvider);
     final chart = _chart;
 
-    return Scaffold(
-      backgroundColor: colors.canvas,
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildTopBar(colors),
-            if (_loading)
-              Expanded(
-                child: Center(
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.2,
-                    color: colors.accent,
-                  ),
-                ),
-              )
-            else if (_loadError != null || chart == null)
-              Expanded(child: _buildErrorState(colors))
-            else
-              Expanded(
-                child: _buildPlayerBody(colors, settings, chart),
+    return Shortcuts(
+      shortcuts: const {
+        SingleActivator(LogicalKeyboardKey.space): _TogglePlayPauseIntent(),
+      },
+      child: Actions(
+        actions: {
+          _TogglePlayPauseIntent: CallbackAction<_TogglePlayPauseIntent>(
+            onInvoke: (_) {
+              if (widget.song.hasAudio) {
+                unawaited(_audio.togglePlayPause());
+              }
+              return null;
+            },
+          ),
+        },
+        child: Focus(
+          autofocus: true,
+          child: Scaffold(
+            backgroundColor: colors.canvas,
+            body: SafeArea(
+              bottom: false,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _buildTopBar(colors),
+                  if (_loading)
+                    Expanded(
+                      child: Center(
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.2,
+                          color: colors.accent,
+                        ),
+                      ),
+                    )
+                  else if (_loadError != null || chart == null)
+                    Expanded(child: _buildErrorState(colors))
+                  else
+                    Expanded(
+                      child: _buildPlayerBody(colors, settings, chart),
+                    ),
+                  _buildTransportBar(colors, chart),
+                ],
               ),
-            _buildTransportBar(colors, chart),
-          ],
+            ),
+          ),
         ),
       ),
     );
