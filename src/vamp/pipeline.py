@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html as html_lib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -143,6 +144,55 @@ def _js_runtime_args() -> list[str]:
     return []
 
 
+def _yt_dlp_cookie_args() -> list[str]:
+    """Return `--cookies-from-browser` args from env or an auto-detected Firefox profile."""
+    raw = os.environ.get("VAMP_YTDLP_COOKIES_FROM_BROWSER", "").strip()
+    if raw:
+        return ["--cookies-from-browser", raw]
+
+    # Auto-detect the default Firefox profile under XDG config (e.g. Arch layout).
+    for base in (
+        Path.home() / ".config" / "mozilla" / "firefox",
+        Path.home() / ".mozilla" / "firefox",
+    ):
+        ini = base / "profiles.ini"
+        if not ini.is_file():
+            continue
+        sections: list[dict[str, str]] = []
+        current: dict[str, str] = {}
+        for line in ini.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = line.strip()
+            if line.startswith("[") and line.endswith("]"):
+                if current:
+                    sections.append(current)
+                current = {}
+            elif "=" in line:
+                key, val = line.split("=", 1)
+                current[key.strip()] = val.strip()
+        if current:
+            sections.append(current)
+
+        chosen: str | None = None
+        for prefer_name in (True, False):
+            for sec in sections:
+                path_value = sec.get("Path")
+                if not path_value:
+                    continue
+                if prefer_name and (sec.get("Name") == "jag" or sec.get("Default") == "1"):
+                    chosen = path_value
+                    break
+                if not prefer_name and sec.get("Default") == "1":
+                    chosen = path_value
+                    break
+            if chosen:
+                break
+        if chosen:
+            profile_path = (base / chosen).resolve()
+            if (profile_path / "cookies.sqlite").is_file():
+                return ["--cookies-from-browser", f"firefox:{profile_path}"]
+    return []
+
+
 def download_youtube_audio(
     url: str,
     *,
@@ -156,7 +206,12 @@ def download_youtube_audio(
     samples_dir = samples_dir.expanduser().resolve()
     samples_dir.mkdir(parents=True, exist_ok=True)
 
-    base = _yt_dlp_cmd() + ["--no-playlist", "--no-warnings"] + _js_runtime_args()
+    base = (
+        _yt_dlp_cmd()
+        + ["--no-playlist", "--no-warnings"]
+        + _js_runtime_args()
+        + _yt_dlp_cookie_args()
+    )
 
     # Probe video ID first so caching works reliably even before downloading.
     id_res = subprocess.run(
@@ -392,6 +447,7 @@ def run_pipeline(
     # prevent Whisper from auto-translating Hindi songs into English.
     _report("lyrics", 85, "Fetching and aligning lyrics")
     resolved_lyrics_file: Path | None = lyrics_file.expanduser().resolve() if lyrics_file else None
+    resolved_lrc_file: Path | None = None
     lyrics_track = (
         title
         or resolved_track
@@ -423,16 +479,24 @@ def run_pipeline(
                 album=lyrics_album,
                 audio_path=audio_path,
                 output_path=lyrics_txt,
+                save_lrc=True,
             )
         except Exception as exc:  # noqa: BLE001
             print(f"Warning: LRCLIB lookup failed ({exc}); using WhisperX lyrics.", file=sys.stderr)
             fetched = None
         if fetched is not None:
             resolved_lyrics_file = fetched["path"]
+            lrc_candidate = fetched.get("lrc_path")
+            resolved_lrc_file = Path(lrc_candidate) if lrc_candidate else None
             status = "cached" if fetched["cached"] else "fetched"
             print(f"[{status}] Lyrics: {resolved_lyrics_file}")
         else:
             print("Warning: No LRCLIB match found; using WhisperX lyrics.", file=sys.stderr)
+
+    if resolved_lyrics_file is not None and resolved_lrc_file is None:
+        sibling_lrc = resolved_lyrics_file.with_suffix(".lrc")
+        if sibling_lrc.is_file():
+            resolved_lrc_file = sibling_lrc
 
     effective_language = language
     if effective_language is None:
@@ -485,6 +549,7 @@ def run_pipeline(
         title=display_title,
         romanize=romanize,
         lyrics_file=resolved_lyrics_file,
+        lrc_path=resolved_lrc_file,
         audio_path=audio_path,
     )
 

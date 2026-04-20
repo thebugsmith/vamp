@@ -257,18 +257,13 @@ def get_yt_metadata(url_or_video_id: str | None, *, timeout: float = 30.0) -> di
         target = raw
 
     try:
-        if shutil.which("yt-dlp"):
-            base_cmd = ["yt-dlp"]
-        else:
-            from vamp.pipeline import _yt_dlp_cmd
-
-            base_cmd = _yt_dlp_cmd()
-        from vamp.pipeline import _js_runtime_args
+        from vamp.pipeline import _js_runtime_args, _yt_dlp_cmd, _yt_dlp_cookie_args
 
         cmd = (
-            base_cmd
+            _yt_dlp_cmd()
             + ["--no-playlist", "--no-warnings", "--skip-download"]
             + _js_runtime_args()
+            + _yt_dlp_cookie_args()
             + ["--dump-single-json", target]
         )
         res = subprocess.run(

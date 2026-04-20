@@ -16,6 +16,85 @@ _SECTION_RE = re.compile(r"^\[([^\]]+)\]\s*$")
 _BOILERPLATE_START_RE = re.compile(r"^you might also like\s*$", re.IGNORECASE)
 _EMBED_RE = re.compile(r"\d*embed\s*$", re.IGNORECASE)
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+_LRC_TIME_RE = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
+
+
+def align_lyrics_to_lrc(lrc_path: Path | str) -> list[dict]:
+    """Build word-timed lyric segments directly from a timestamped LRC file.
+
+    LRC line timestamps come from human-timed LRCLIB submissions, which are far
+    more reliable on slow vocal intros than WhisperX forced alignment. Word
+    spans inside each line are interpolated by character length.
+    """
+    raw_text = Path(lrc_path).expanduser().resolve().read_text(encoding="utf-8", errors="replace")
+    entries: list[tuple[float, str]] = []
+    for raw_line in raw_text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        matches = list(_LRC_TIME_RE.finditer(line))
+        if not matches:
+            continue
+        text = line[matches[-1].end() :].strip()
+        for match in matches:
+            minutes = int(match.group(1))
+            seconds = int(match.group(2))
+            frac = match.group(3) or "0"
+            frac_val = int(frac) / (10 ** len(frac))
+            entries.append((round(minutes * 60 + seconds + frac_val, 4), text))
+
+    if not entries:
+        return []
+    entries.sort(key=lambda item: item[0])
+
+    # Collapse duplicate timestamps, preferring multiple timestamp tags / text.
+    timed_lines: list[tuple[float, str]] = []
+    for t, text in entries:
+        if timed_lines and abs(timed_lines[-1][0] - t) < 1e-4:
+            if text and not timed_lines[-1][1]:
+                timed_lines[-1] = (t, text)
+            continue
+        timed_lines.append((t, text))
+
+    segments: list[dict] = []
+    for idx, (start, text) in enumerate(timed_lines):
+        if not text:
+            continue
+        if idx + 1 < len(timed_lines):
+            end = timed_lines[idx + 1][0]
+        else:
+            end = start + max(2.0, len(text.split()) * 0.45)
+        if end <= start + 0.05:
+            end = start + max(0.4, len(text.split()) * 0.3)
+
+        words = text.split()
+        if not words:
+            continue
+        total_chars = sum(len(w) for w in words) or 1
+        cursor = start
+        words_out: list[dict] = []
+        for wi, word in enumerate(words):
+            share = (end - start) * len(word) / total_chars
+            w_start = cursor
+            w_end = end if wi == len(words) - 1 else min(end, cursor + share)
+            words_out.append(
+                {
+                    "word": word,
+                    "start": round(w_start, 4),
+                    "end": round(max(w_start + 0.05, w_end), 4),
+                    "anchored": True,
+                }
+            )
+            cursor = w_end
+        segments.append(
+            {
+                "start": round(start, 4),
+                "end": round(end, 4),
+                "text": text,
+                "words": words_out,
+            }
+        )
+    return segments
 
 
 def parse_lyrics_file(path: Path | str) -> list[dict]:

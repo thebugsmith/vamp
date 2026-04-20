@@ -167,7 +167,8 @@ def _score_candidate(
             score -= 1.5
 
     if has_synced:
-        score += 0.5
+        # Synced records provide reliable timestamps directly via their LRC.
+        score += 3.0
     return score
 
 
@@ -322,7 +323,8 @@ def fetch_lyrics(
 
     plain = (record.get("plainLyrics") or "").strip()
     synced = (record.get("syncedLyrics") or "").strip()
-    text = plain or strip_lrc_timestamps(synced)
+    # Prefer the synced record's line text so it matches the saved LRC timings.
+    text = strip_lrc_timestamps(synced) or plain
     if not text:
         return None
 

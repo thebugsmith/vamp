@@ -676,6 +676,7 @@ def merge_song_data(
     title: str | None = None,
     romanize: bool = True,
     lyrics_file: Path | str | None = None,
+    lrc_path: Path | str | None = None,
     audio_path: Path | str | None = None,
 ) -> dict:
     """Combine beats, beat-snapped chords, and aligned lyrics into one song JSON object."""
@@ -695,7 +696,16 @@ def merge_song_data(
     lyrics_source = "whisperx"
     split_on_gaps = True
 
-    if lyrics_file is not None:
+    if lrc_path is not None:
+        from vamp.align_lyrics import align_lyrics_to_lrc
+
+        lrc_segments = align_lyrics_to_lrc(lrc_path)
+        if lrc_segments:
+            segments = lrc_segments
+            lyrics_source = str(Path(lrc_path).expanduser().resolve())
+            split_on_gaps = False
+
+    if lyrics_source == "whisperx" and lyrics_file is not None:
         from vamp.align_lyrics import align_lyrics_to_whisper, parse_lyrics_file
 
         parsed_lines = parse_lyrics_file(lyrics_file)
@@ -862,6 +872,7 @@ def save_merged_song(
     title: str | None = None,
     romanize: bool = True,
     lyrics_file: Path | str | None = None,
+    lrc_path: Path | str | None = None,
     audio_path: Path | str | None = None,
 ) -> dict:
     """Load intermediate JSON files, merge them, and write song.json."""
@@ -877,6 +888,7 @@ def save_merged_song(
         title=title,
         romanize=romanize,
         lyrics_file=lyrics_file,
+        lrc_path=lrc_path,
         audio_path=audio_path,
     )
     out = Path(output_path).expanduser().resolve()
