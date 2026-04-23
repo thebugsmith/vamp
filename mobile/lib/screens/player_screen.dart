@@ -61,6 +61,18 @@ class _TogglePlayPauseIntent extends Intent {
   const _TogglePlayPauseIntent();
 }
 
+class _WordChordAnchor {
+  const _WordChordAnchor({
+    required this.chordId,
+    required this.start,
+    required this.order,
+  });
+
+  final int chordId;
+  final double start;
+  final int order;
+}
+
 class PlayerScreen extends ConsumerStatefulWidget {
   const PlayerScreen({
     super.key,
@@ -2046,32 +2058,116 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final isActiveWord = wordKey == _activeWordKey;
     final hasChords = word.chordIds.isNotEmpty;
 
+    final textStyle = TextStyle(
+      fontSize: 17,
+      height: 1.25,
+      fontWeight: isActiveLine
+          ? (isActiveWord ? FontWeight.w700 : FontWeight.w600)
+          : FontWeight.w500,
+      color: isActiveWord ? colors.ink : textColor,
+    );
+
+    Widget? chordRow;
+    if (hasChords) {
+      final anchors = <_WordChordAnchor>[];
+      for (var i = 0; i < word.chordIds.length; i++) {
+        final chordId = word.chordIds[i];
+        anchors.add(
+          _WordChordAnchor(
+            chordId: chordId,
+            start: _chordById[chordId]?.start ?? word.start,
+            order: i,
+          ),
+        );
+      }
+      anchors.sort((a, b) {
+        final byStart = a.start.compareTo(b.start);
+        return byStart != 0 ? byStart : a.order.compareTo(b.order);
+      });
+
+      // Position mid-word chord changes at the proportional character offset
+      // where the chord onset lands inside the word.
+      final grouped = <int, List<int>>{};
+      final wordDuration = word.end - word.start;
+      final wordLength = word.word.length;
+      for (var i = 0; i < anchors.length; i++) {
+        final anchor = anchors[i];
+        var charIndex = 0;
+        if (i > 0 && wordDuration > 0.001 && wordLength > 0) {
+          final fraction =
+              ((anchor.start - word.start) / wordDuration).clamp(0.0, 1.0);
+          charIndex = (fraction * wordLength).round().clamp(0, wordLength);
+          if (charIndex >= wordLength) {
+            charIndex = wordLength > 1 ? wordLength - 1 : 0;
+          }
+        }
+        grouped.putIfAbsent(charIndex, () => <int>[]).add(anchor.chordId);
+      }
+
+      final effectiveTextStyle =
+          DefaultTextStyle.of(context).style.merge(textStyle);
+      final painter = TextPainter(
+        text: TextSpan(text: word.word, style: effectiveTextStyle),
+        textDirection: TextDirection.ltr,
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      final wordWidth = painter.width;
+      final offsets = <int, double>{
+        for (final charIndex in grouped.keys)
+          charIndex: painter
+              .getOffsetForCaret(
+                TextPosition(offset: charIndex),
+                Rect.zero,
+              )
+              .dx,
+      };
+      painter.dispose();
+
+      chordRow = Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        child: SizedBox(
+          width: wordWidth,
+          height: 20,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              for (final entry in grouped.entries)
+                Positioned(
+                  left: offsets[entry.key] ?? 0,
+                  bottom: 0,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      for (var i = 0; i < entry.value.length; i++) ...[
+                        if (i > 0) const SizedBox(width: 4),
+                        _buildChordBadge(
+                          colors,
+                          chordId: entry.value[i],
+                          fallbackHarte:
+                              _chordById[entry.value[i]]?.chord ?? 'N',
+                          seekTime:
+                              _chordById[entry.value[i]]?.start ?? word.start,
+                          useFlats: useFlats,
+                          simplify: simplify,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (hasChords)
-          SizedBox(
-            height: 20,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                for (var i = 0; i < word.chordIds.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 4),
-                  _buildChordBadge(
-                    colors,
-                    chordId: word.chordIds[i],
-                    fallbackHarte: _chordById[word.chordIds[i]]?.chord ?? 'N',
-                    seekTime:
-                        _chordById[word.chordIds[i]]?.start ?? word.start,
-                    useFlats: useFlats,
-                    simplify: simplify,
-                  ),
-                ],
-              ],
-            ),
-          )
+        if (chordRow != null)
+          chordRow
         else if (reserveChordRow)
           const SizedBox(height: 20),
         GestureDetector(
@@ -2086,14 +2182,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                 : null,
             child: Text(
               word.word,
-              style: TextStyle(
-                fontSize: 17,
-                height: 1.25,
-                fontWeight: isActiveLine
-                    ? (isActiveWord ? FontWeight.w700 : FontWeight.w600)
-                    : FontWeight.w500,
-                color: isActiveWord ? colors.ink : textColor,
-              ),
+              style: textStyle,
             ),
           ),
         ),

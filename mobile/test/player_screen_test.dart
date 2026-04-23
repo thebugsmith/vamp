@@ -439,4 +439,109 @@ void main() {
     expect(fakeAudio.isPlaying.value, isFalse);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('Mid-word chord changes render above their character position',
+      (tester) async {
+    final prefs = await createPrefs(isDarkMode: true);
+    final fakeAudio = _FakeAudioController();
+    addTearDown(fakeAudio.dispose);
+
+    final midChart = File(p.join(songDir.path, 'song_midword.json'));
+    midChart.writeAsStringSync(
+      jsonEncode({
+        'title': 'Midword Test',
+        'bpm': 100.0,
+        'key': 'C major',
+        'capo': 0,
+        'beats': [27.0, 28.0, 29.0],
+        'downbeats': [27.0, 29.0],
+        'chords': [
+          {
+            'id': 0,
+            'start': 27.38,
+            'end': 28.4,
+            'chord': 'C:maj',
+            'display': 'C',
+          },
+          {
+            'id': 1,
+            'start': 28.4,
+            'end': 29.42,
+            'chord': 'G:maj',
+            'display': 'G',
+          },
+        ],
+        'lines': [
+          {
+            'type': 'lyric',
+            'start': 27.381,
+            'end': 29.101,
+            'text': 'Qaabil-e-taareef',
+            'words': [
+              {
+                'word': 'Qaabil-e-taareef',
+                'start': 27.381,
+                'end': 29.101,
+                'chord_ids': [0, 1],
+                'chord_id': 1,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    final midSong = sampleSong.copyWith(
+      chartPath: midChart.path,
+      title: 'Midword Test',
+    );
+
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          home: PlayerScreen(
+            song: midSong,
+            audioController: fakeAudio,
+          ),
+        ),
+      ),
+    );
+
+    for (var i = 0; i < 20 && find.text('Qaabil-e-taareef').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump();
+    }
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('Qaabil-e-taareef'), findsOneWidget);
+
+    Finder lyricChordBadge(String label) => find.byWidgetPredicate(
+          (widget) =>
+              widget is Text &&
+              widget.data == label &&
+              (widget.style?.fontSize ?? 99) <= 12.5,
+        );
+    expect(lyricChordBadge('C'), findsOneWidget);
+    expect(lyricChordBadge('G'), findsOneWidget);
+
+    final wordTopLeft = tester.getTopLeft(find.text('Qaabil-e-taareef'));
+    final wordWidth = tester.getSize(find.text('Qaabil-e-taareef')).width;
+    final cTopLeft = tester.getTopLeft(lyricChordBadge('C'));
+    final gTopLeft = tester.getTopLeft(lyricChordBadge('G'));
+
+    // First chord (C) sits above the start of the word.
+    expect(cTopLeft.dx - wordTopLeft.dx, lessThan(8.0));
+    // Second chord (G) moves to the mid-word character position (~9/16 into it).
+    final gOffset = gTopLeft.dx - wordTopLeft.dx;
+    expect(gOffset, greaterThan(wordWidth * 0.45));
+    expect(gOffset, lessThan(wordWidth * 0.75));
+    expect(gTopLeft.dx, greaterThan(cTopLeft.dx + 25.0));
+    // Chord badges render above the lyric line.
+    expect(gTopLeft.dy, lessThan(wordTopLeft.dy));
+    expect(tester.takeException(), isNull);
+  });
 }
