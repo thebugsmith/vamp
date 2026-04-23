@@ -66,11 +66,13 @@ class _WordChordAnchor {
     required this.chordId,
     required this.start,
     required this.order,
+    required this.badgeWidth,
   });
 
   final int chordId;
   final double start;
   final int order;
+  final double badgeWidth;
 }
 
 class PlayerScreen extends ConsumerStatefulWidget {
@@ -2072,11 +2074,42 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       final anchors = <_WordChordAnchor>[];
       for (var i = 0; i < word.chordIds.length; i++) {
         final chordId = word.chordIds[i];
+        final chord = _chordById[chordId];
+        final start = chord?.start ?? word.start;
+        // Ignore stale chord attachments that belong to distant instrumental
+        // gaps from older analyses, so they never pile up over a word.
+        if (start < word.start - 0.6 || start > word.end + 0.6) {
+          continue;
+        }
+        final original = chord?.chord ?? 'N';
+        final effective = _overrides.resolveChordLabel(chordId, original);
+        if (_isNoChord(effective)) continue;
+        final display = _displayChord(
+          effective,
+          simplify: simplify,
+          useFlats: useFlats,
+        );
+        final labelPainter = TextPainter(
+          text: TextSpan(
+            text: display,
+            style: chordiMonoStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              height: 1.0,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 1,
+        )..layout();
+        final badgeWidth = labelPainter.width + 13.0;
+        labelPainter.dispose();
         anchors.add(
           _WordChordAnchor(
             chordId: chordId,
-            start: _chordById[chordId]?.start ?? word.start,
+            start: start,
             order: i,
+            badgeWidth: badgeWidth,
           ),
         );
       }
@@ -2085,81 +2118,79 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         return byStart != 0 ? byStart : a.order.compareTo(b.order);
       });
 
-      // Position mid-word chord changes at the proportional character offset
-      // where the chord onset lands inside the word.
-      final grouped = <int, List<int>>{};
-      final wordDuration = word.end - word.start;
-      final wordLength = word.word.length;
-      for (var i = 0; i < anchors.length; i++) {
-        final anchor = anchors[i];
-        var charIndex = 0;
-        if (i > 0 && wordDuration > 0.001 && wordLength > 0) {
-          final fraction =
-              ((anchor.start - word.start) / wordDuration).clamp(0.0, 1.0);
-          charIndex = (fraction * wordLength).round().clamp(0, wordLength);
-          if (charIndex >= wordLength) {
-            charIndex = wordLength > 1 ? wordLength - 1 : 0;
-          }
+      if (anchors.isNotEmpty) {
+        final effectiveTextStyle =
+            DefaultTextStyle.of(context).style.merge(textStyle);
+        final painter = TextPainter(
+          text: TextSpan(text: word.word, style: effectiveTextStyle),
+          textDirection: TextDirection.ltr,
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 1,
+        )..layout();
+        final wordWidth = painter.width;
+        final wordDuration = word.end - word.start;
+        final wordLength = word.word.length;
+
+        double xForFraction(double fraction) {
+          if (wordLength == 0 || fraction <= 0) return 0;
+          if (fraction >= 1) return wordWidth;
+          final charPos = fraction * wordLength;
+          final lo = charPos.floor();
+          final hi = charPos.ceil();
+          final loX =
+              painter.getOffsetForCaret(TextPosition(offset: lo), Rect.zero).dx;
+          if (hi == lo) return loX;
+          final hiX =
+              painter.getOffsetForCaret(TextPosition(offset: hi), Rect.zero).dx;
+          return loX + (hiX - loX) * (charPos - lo);
         }
-        grouped.putIfAbsent(charIndex, () => <int>[]).add(anchor.chordId);
-      }
 
-      final effectiveTextStyle =
-          DefaultTextStyle.of(context).style.merge(textStyle);
-      final painter = TextPainter(
-        text: TextSpan(text: word.word, style: effectiveTextStyle),
-        textDirection: TextDirection.ltr,
-        textScaler: MediaQuery.textScalerOf(context),
-        maxLines: 1,
-      )..layout();
-      final wordWidth = painter.width;
-      final offsets = <int, double>{
-        for (final charIndex in grouped.keys)
-          charIndex: painter
-              .getOffsetForCaret(
-                TextPosition(offset: charIndex),
-                Rect.zero,
-              )
-              .dx,
-      };
-      painter.dispose();
+        final positioned = <({int chordId, double left, double width})>[];
+        double minLeft = double.negativeInfinity;
+        for (final anchor in anchors) {
+          final fraction = wordDuration > 0.001
+              ? ((anchor.start - word.start) / wordDuration).clamp(0.0, 1.0)
+              : 0.0;
+          var left = xForFraction(fraction);
+          if (left < minLeft) {
+            // Prevent overlapping badges when several chord changes land in
+            // the same narrow slice of a word.
+            left = minLeft;
+          }
+          positioned.add(
+            (chordId: anchor.chordId, left: left, width: anchor.badgeWidth),
+          );
+          minLeft = left + anchor.badgeWidth;
+        }
+        painter.dispose();
 
-      chordRow = Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2),
-        child: SizedBox(
-          width: wordWidth,
-          height: 20,
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              for (final entry in grouped.entries)
-                Positioned(
-                  left: offsets[entry.key] ?? 0,
-                  bottom: 0,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      for (var i = 0; i < entry.value.length; i++) ...[
-                        if (i > 0) const SizedBox(width: 4),
-                        _buildChordBadge(
-                          colors,
-                          chordId: entry.value[i],
-                          fallbackHarte:
-                              _chordById[entry.value[i]]?.chord ?? 'N',
-                          seekTime:
-                              _chordById[entry.value[i]]?.start ?? word.start,
-                          useFlats: useFlats,
-                          simplify: simplify,
-                        ),
-                      ],
-                    ],
+        chordRow = Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: SizedBox(
+            width: wordWidth,
+            height: 20,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                for (final entry in positioned)
+                  Positioned(
+                    left: entry.left,
+                    bottom: 0,
+                    child: _buildChordBadge(
+                      colors,
+                      chordId: entry.chordId,
+                      fallbackHarte: _chordById[entry.chordId]?.chord ?? 'N',
+                      seekTime:
+                          _chordById[entry.chordId]?.start ?? word.start,
+                      useFlats: useFlats,
+                      simplify: simplify,
+                    ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
-        ),
-      );
+        );
+      }
     }
 
     return Column(

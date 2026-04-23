@@ -544,4 +544,124 @@ void main() {
     expect(gTopLeft.dy, lessThan(wordTopLeft.dy));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('Mid-word single chord and overlapping chords position by time',
+      (tester) async {
+    final prefs = await createPrefs(isDarkMode: true);
+    final fakeAudio = _FakeAudioController();
+    addTearDown(fakeAudio.dispose);
+
+    final chart = File(p.join(songDir.path, 'song_midword_extra.json'));
+    chart.writeAsStringSync(
+      jsonEncode({
+        'title': 'Midword Extra',
+        'bpm': 100.0,
+        'key': 'C major',
+        'capo': 0,
+        'beats': [10.0, 20.0, 30.0],
+        'downbeats': [10.0],
+        'chords': [
+          {'id': 0, 'start': 11.0, 'end': 12.0, 'chord': 'C:maj', 'display': 'C'},
+          {'id': 1, 'start': 20.35, 'end': 21.0, 'chord': 'F:maj', 'display': 'F'},
+          {'id': 2, 'start': 21.0, 'end': 25.0, 'chord': 'G:maj', 'display': 'G'},
+          {'id': 3, 'start': 35.0, 'end': 36.0, 'chord': 'A7', 'display': 'A7'},
+        ],
+        'lines': [
+          {
+            'type': 'lyric',
+            'start': 10.0,
+            'end': 12.0,
+            'text': 'hello',
+            'words': [
+              {
+                'word': 'hello',
+                'start': 10.0,
+                'end': 12.0,
+                'chord_ids': [0],
+                'chord_id': 0,
+              },
+            ],
+          },
+          {
+            'type': 'lyric',
+            'start': 20.0,
+            'end': 25.0,
+            'text': 'oh',
+            'words': [
+              {
+                'word': 'oh',
+                'start': 20.0,
+                'end': 25.0,
+                'chord_ids': [1, 2],
+                'chord_id': 2,
+              },
+            ],
+          },
+          {
+            'type': 'lyric',
+            'start': 30.0,
+            'end': 30.2,
+            'text': 'stale',
+            'words': [
+              {
+                'word': 'stale',
+                'start': 30.0,
+                'end': 30.2,
+                'chord_ids': [3],
+                'chord_id': 3,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    final extraSong = sampleSong.copyWith(
+      chartPath: chart.path,
+      title: 'Midword Extra',
+    );
+
+    await tester.binding.setSurfaceSize(const Size(390, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          home: PlayerScreen(song: extraSong, audioController: fakeAudio),
+        ),
+      ),
+    );
+
+    for (var i = 0; i < 20 && find.text('hello').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump();
+    }
+    await tester.pump(const Duration(milliseconds: 100));
+
+    Finder lyricChordBadge(String label) => find.byWidgetPredicate(
+          (widget) =>
+              widget is Text &&
+              widget.data == label &&
+              (widget.style?.fontSize ?? 99) <= 12.5,
+        );
+
+    // Single chord on a word is placed at its mid-word onset (50% of 'hello').
+    final helloLeft = tester.getTopLeft(find.text('hello')).dx;
+    final helloWidth = tester.getSize(find.text('hello')).width;
+    final cLeft = tester.getTopLeft(lyricChordBadge('C')).dx;
+    final cOffset = cLeft - helloLeft;
+    expect(cOffset, greaterThan(helloWidth * 0.3));
+    expect(cOffset, lessThan(helloWidth * 0.7));
+
+    // Two chords landing close together at the start of 'oh' still separate.
+    final fLeft = tester.getTopLeft(lyricChordBadge('F')).dx;
+    final gLeft = tester.getTopLeft(lyricChordBadge('G')).dx;
+    expect(gLeft, greaterThan(fLeft + 12.0));
+
+    // A chord attached from a distant gap is not drawn over the word.
+    expect(find.text('stale'), findsOneWidget);
+    expect(lyricChordBadge('A7'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }
