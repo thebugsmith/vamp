@@ -10,6 +10,7 @@ import 'package:chordi/services/local_library_service.dart';
 import 'package:chordi/state/providers.dart';
 import 'package:chordi/theme/app_theme.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -298,6 +299,37 @@ void main() {
         fakeLibrary.savedOverrides['/tmp/ChordBook/alpha']?.favorite,
         isTrue,
       );
+    });
+
+    testWidgets('right-clicking a song row opens song actions on desktop',
+        (tester) async {
+      final songs = [
+        _makeSong(slug: 'yellow', title: 'Yellow', artist: 'Coldplay'),
+      ];
+      final fakeLibrary = _FakeLocalLibraryService(songs);
+
+      final app = await _buildTestApp(
+        libraryService: fakeLibrary,
+        home: LibraryScreen(
+          favoritesOnly: false,
+          onOpenSong: (_) {},
+          onGoToUpload: () {},
+        ),
+      );
+
+      await tester.pumpWidget(app);
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.text('Yellow'),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Open song'), findsOneWidget);
+      expect(find.text('Toggle favorite'), findsOneWidget);
+      expect(find.text('Delete from device'), findsOneWidget);
     });
   });
 
