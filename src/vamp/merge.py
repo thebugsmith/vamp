@@ -734,7 +734,15 @@ def merge_song_data(
 
         lrc_segments = align_lyrics_to_lrc(lrc_path)
         if lrc_segments:
-            segments = lrc_segments
+            if (
+                lyrics_data.get("source") == "lrc_forced_alignment"
+                and lyrics_data.get("segments")
+            ):
+                # Real word timestamps from force-aligning the known synced
+                # lines to the vocals stem (see vamp.lyrics.save_aligned_lyrics).
+                segments = lyrics_data["segments"]
+            else:
+                segments = lrc_segments
             lyrics_source = str(Path(lrc_path).expanduser().resolve())
             split_on_gaps = False
 

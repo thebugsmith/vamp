@@ -190,6 +190,52 @@ class TestMerge(unittest.TestCase):
         )
         self.assertEqual(len(lyric_lines[1]["words"][0].get("chord_ids", [])), 1)
 
+    def test_lrc_forced_aligned_segments_override_proportional_timings(self) -> None:
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from vamp.merge import merge_song_data
+
+        with tempfile.TemporaryDirectory() as tmp:
+            lrc_path = Path(tmp) / "lyrics.lrc"
+            lrc_path.write_text("[00:01.00] Hello world\n", encoding="utf-8")
+            song = merge_song_data(
+                beats_data={
+                    "bpm": 120.0,
+                    "beats": [1.0, 2.0, 3.0, 4.0, 5.0],
+                    "downbeats": [1.0, 5.0],
+                    "audio_path": "",
+                },
+                chords_data={
+                    "chords": [
+                        {"start": 1.0, "end": 3.0, "chord": "C:maj"},
+                        {"start": 3.0, "end": 5.0, "chord": "G:maj"},
+                    ]
+                },
+                lyrics_data={
+                    "source": "lrc_forced_alignment",
+                    "segments": [
+                        {
+                            "start": 1.0,
+                            "end": 5.0,
+                            "text": "Hello world",
+                            "words": [
+                                {"word": "Hello", "start": 1.1, "end": 1.4},
+                                {"word": "world", "start": 3.5, "end": 4.2},
+                            ],
+                        }
+                    ],
+                },
+                lrc_path=lrc_path,
+                romanize=False,
+            )
+        lyric = next(line for line in song["lines"] if line["type"] == "lyric")
+        self.assertEqual(lyric["words"][0]["start"], 1.1)
+        self.assertEqual(lyric["words"][0]["end"], 1.4)
+        self.assertEqual(lyric["words"][1]["start"], 3.5)
+        self.assertEqual(lyric["words"][1]["end"], 4.2)
+
     def test_mid_word_chord_sheet_and_key_change_banner(self) -> None:
         song = {
             "title": "Test",

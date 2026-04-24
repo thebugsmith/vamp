@@ -519,8 +519,40 @@ def run_pipeline(
                 effective_language = yt_lang
                 print(f"[lyrics] Using YouTube language hint: '{yt_lang}'")
 
-    # 6. WhisperX word timestamps.
-    if lyrics_json.is_file() and not force:
+    # 6. Word timestamps.
+    # When synced LRCLIB lines exist, force-align those known lines to the
+    # vocals stem with real per-word timestamps instead of running ASR that has
+    # to guess the words again. Fall back to WhisperX ASR if alignment fails.
+    aligned_from_lrc = False
+    if resolved_lrc_file is not None and resolved_lrc_file.is_file() and (
+        force or not lyrics_json.is_file()
+    ):
+        try:
+            from vamp.align_lyrics import align_lyrics_to_lrc
+            from vamp.lyrics import save_aligned_lyrics
+
+            lrc_segments = align_lyrics_to_lrc(resolved_lrc_file)
+            if lrc_segments:
+                print("[4/4] Force-aligning synced lyrics to the vocals stem...")
+                _report("lyrics", 85, "Force-aligning synced lyrics to the vocals stem")
+                save_aligned_lyrics(
+                    voc_path,
+                    lrc_segments,
+                    lyrics_json,
+                    language=effective_language,
+                )
+                aligned_from_lrc = True
+                print(f"[aligned] Lyrics timestamps: {lyrics_json}")
+        except Exception as exc:  # noqa: BLE001
+            print(
+                f"Warning: synced-lyric forced alignment failed ({exc}); "
+                "falling back to WhisperX ASR.",
+                file=sys.stderr,
+            )
+
+    if aligned_from_lrc:
+        pass
+    elif lyrics_json.is_file() and not force:
         print(f"[cached] Lyrics timestamps: {lyrics_json}")
     else:
         print("[4/4] Transcribing & aligning vocals with WhisperX...")
