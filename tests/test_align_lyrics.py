@@ -112,6 +112,24 @@ class TestAlignLyrics(unittest.TestCase):
         self.assertAlmostEqual(words[0]["start"], 30.0, places=2)
         self.assertAlmostEqual(words[-1]["end"], 37.42, places=2)
 
+    def test_align_lyrics_to_lrc_splits_comma_phrases(self) -> None:
+        from vamp.align_lyrics import align_lyrics_to_lrc
+
+        lrc = "[00:30.00]Na hai ye paana, na khona hi hai\n[00:44.00]Tera na hona jaane\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            lrc_path = Path(tmp) / "lyrics.lrc"
+            lrc_path.write_text(lrc, encoding="utf-8")
+            segments = align_lyrics_to_lrc(lrc_path)
+
+        self.assertEqual(
+            [seg["text"] for seg in segments],
+            ["Na hai ye paana", "na khona hi hai", "Tera na hona jaane"],
+        )
+        self.assertAlmostEqual(segments[0]["start"], 30.0, places=2)
+        self.assertAlmostEqual(segments[1]["start"], segments[0]["end"], places=2)
+        self.assertAlmostEqual(segments[1]["end"], 44.0, places=2)
+        self.assertAlmostEqual(segments[2]["start"], 44.0, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -155,6 +155,41 @@ class TestMerge(unittest.TestCase):
         # Mid-line chord attached onto word 2 ('world').
         self.assertEqual(len(lyric_line["words"][1].get("chord_ids", [])), 1)
 
+    def test_carried_chord_is_leading_on_next_lyric_line(self) -> None:
+        chords = [
+            _chord(1.0, 4.0, "C:maj"),
+            _chord(4.0, 6.0, "G:maj"),
+        ]
+        lyric_segs = [
+            {
+                "start": 1.0,
+                "end": 3.0,
+                "text": "Hello",
+                "words": [{"word": "Hello", "start": 1.0, "end": 3.0}],
+            },
+            {
+                "start": 3.0,
+                "end": 5.5,
+                "text": "World",
+                "words": [{"word": "World", "start": 3.0, "end": 5.5}],
+            },
+        ]
+        _chord_list, lines = anchor_chords_to_lyrics(
+            chords,
+            lyric_segs,
+            use_flats=False,
+            split_on_gaps=False,
+        )
+        lyric_lines = [line for line in lines if line["type"] == "lyric"]
+        self.assertEqual(len(lyric_lines), 2)
+        self.assertEqual(len(lyric_lines[0]["words"][0].get("chord_ids", [])), 1)
+        # C major started on line 1 and is still sounding at line 2's start.
+        self.assertEqual(
+            [ref["display"] for ref in lyric_lines[1].get("leading_chords", [])],
+            ["C"],
+        )
+        self.assertEqual(len(lyric_lines[1]["words"][0].get("chord_ids", [])), 1)
+
     def test_mid_word_chord_sheet_and_key_change_banner(self) -> None:
         song = {
             "title": "Test",

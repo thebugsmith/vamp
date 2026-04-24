@@ -17,6 +17,7 @@ _BOILERPLATE_START_RE = re.compile(r"^you might also like\s*$", re.IGNORECASE)
 _EMBED_RE = re.compile(r"\d*embed\s*$", re.IGNORECASE)
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 _LRC_TIME_RE = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
+_LRC_PHRASE_RE = re.compile(r"\s*[,;।]\s*")
 
 
 def align_lyrics_to_lrc(lrc_path: Path | str) -> list[dict]:
@@ -67,33 +68,53 @@ def align_lyrics_to_lrc(lrc_path: Path | str) -> list[dict]:
         if end <= start + 0.05:
             end = start + max(0.4, len(text.split()) * 0.3)
 
-        words = text.split()
-        if not words:
-            continue
-        total_chars = sum(len(w) for w in words) or 1
-        cursor = start
-        words_out: list[dict] = []
-        for wi, word in enumerate(words):
-            share = (end - start) * len(word) / total_chars
-            w_start = cursor
-            w_end = end if wi == len(words) - 1 else min(end, cursor + share)
-            words_out.append(
+        # Multi-phrase synced lines ("phrase one, phrase two") get split into
+        # separate display lines over the same time window, proportional to
+        # phrase text length. This gives chords much tighter word anchors.
+        phrases = [p.strip() for p in _LRC_PHRASE_RE.split(text) if p.strip()]
+        if not phrases:
+            phrases = [text.strip()]
+        weights = [max(1, len(p.replace(" ", ""))) for p in phrases]
+        total_weight = sum(weights)
+        phrase_duration = end - start
+        phrase_cursor = start
+        for phrase_idx, (phrase, weight) in enumerate(zip(phrases, weights)):
+            p_start = phrase_cursor
+            p_end = (
+                end
+                if phrase_idx == len(phrases) - 1
+                else p_start + phrase_duration * weight / total_weight
+            )
+            phrase_cursor = p_end
+            words = phrase.split()
+            if not words:
+                continue
+            if p_end <= p_start + 0.05:
+                p_end = p_start + max(0.4, len(words) * 0.3)
+            total_chars = sum(len(w) for w in words) or 1
+            cursor = p_start
+            words_out: list[dict] = []
+            for wi, word in enumerate(words):
+                share = (p_end - p_start) * len(word) / total_chars
+                w_start = cursor
+                w_end = p_end if wi == len(words) - 1 else min(p_end, cursor + share)
+                words_out.append(
+                    {
+                        "word": word,
+                        "start": round(w_start, 4),
+                        "end": round(max(w_start + 0.05, w_end), 4),
+                        "anchored": True,
+                    }
+                )
+                cursor = w_end
+            segments.append(
                 {
-                    "word": word,
-                    "start": round(w_start, 4),
-                    "end": round(max(w_start + 0.05, w_end), 4),
-                    "anchored": True,
+                    "start": round(p_start, 4),
+                    "end": round(p_end, 4),
+                    "text": phrase,
+                    "words": words_out,
                 }
             )
-            cursor = w_end
-        segments.append(
-            {
-                "start": round(start, 4),
-                "end": round(end, 4),
-                "text": text,
-                "words": words_out,
-            }
-        )
     return segments
 
 

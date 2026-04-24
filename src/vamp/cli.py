@@ -173,9 +173,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     chords.add_argument(
         "--chord-dict",
-        default="submission",
-        choices=("submission", "ismir2017", "full"),
-        help="lv-chordia chord dictionary (default: submission).",
+        default="clean",
+        choices=("clean", "submission", "ismir2017", "full"),
+        help="Chord vocabulary (default: clean = maj/min triads with bass repair).",
     )
     chords.add_argument(
         "--device",

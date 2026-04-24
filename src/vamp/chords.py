@@ -10,6 +10,218 @@ from pathlib import Path
 
 import torch
 
+CLEAN_CHORD_TEMPLATE = "C:maj\nC:min\nN\n"
+_CLEAN_ROOT_TO_PC = {
+    "C": 0, "B#": 0, "C#": 1, "Db": 1, "D": 2, "D#": 3, "Eb": 3,
+    "E": 4, "Fb": 4, "E#": 5, "F": 5, "F#": 6, "Gb": 6, "G": 7,
+    "G#": 8, "Ab": 8, "A": 9, "A#": 10, "Bb": 10, "B": 11, "Cb": 11,
+}
+
+
+def _clean_root_pc(name: str) -> int | None:
+    if not name or name == "N":
+        return None
+    root = name.split(":", 1)[0].split("/", 1)[0]
+    return _CLEAN_ROOT_TO_PC.get(root)
+
+
+def _beat_bass_pitch_classes(
+    audio_path: Path | str,
+    beats: list[float],
+) -> tuple[list[int], list[float]]:
+    """Estimate the dominant bass pitch class for each beat interval."""
+    import librosa
+    import numpy as np
+
+    y, sr = librosa.load(str(audio_path), sr=22050, mono=True)
+    cqt = np.abs(
+        librosa.cqt(
+            y,
+            sr=sr,
+            hop_length=512,
+            fmin=librosa.note_to_hz("C1"),
+            n_bins=36,
+            bins_per_octave=12,
+        )
+    )
+    times = librosa.frames_to_time(np.arange(cqt.shape[1]), sr=sr, hop_length=512)
+    pcs: list[int] = []
+    confs: list[float] = []
+    for a, b in zip(beats, beats[1:]):
+        mask = (times >= a) & (times < b)
+        if not mask.any():
+            pcs.append(0)
+            confs.append(0.0)
+            continue
+        spec = cqt[:, mask].mean(axis=1)
+        folded = np.zeros(12, dtype=float)
+        for k, val in enumerate(spec):
+            octave = k // 12
+            weight = (1.0, 0.8, 0.6)[octave] if octave < 3 else 0.5
+            folded[k % 12] += val * weight
+        total = float(folded.sum())
+        pcs.append(int(folded.argmax()))
+        confs.append(float(folded.max() / total) if total > 0 else 0.0)
+    return pcs, confs
+
+
+def detect_clean_chords(
+    audio_path: Path | str,
+    beats: list[float],
+    *,
+    device: str | None = None,
+    bass_confidence: float = 0.25,
+) -> list[dict]:
+    """Recognize chord changes on a beat grid using a clean maj/min vocabulary.
+
+    lv-chordia's extended dictionary tends to pick inversions and sevenths for
+    plain triads (e.g. ``Eb:min7`` instead of ``D#:min``).  Decode the same
+    five-model ensemble probabilities over a triad vocabulary, and use the bass
+    pitch class per beat to repair early/ambiguous stretches where the model
+    holds one chord while the bass already moves (common in arpeggiated intros).
+    """
+    import tempfile
+
+    import numpy as np
+    from lv_chordia.chord_recognition import load_ensemble
+    from lv_chordia.device_utils import resolve_device
+    from lv_chordia.extractors.cqt import CQTV2
+    from lv_chordia.extractors.xhmm_ismir import XHMMDecoder
+    from lv_chordia.mir import DataEntry, io
+    from lv_chordia.settings import DEFAULT_HOP_LENGTH, DEFAULT_SR
+
+    if len(beats) < 2:
+        raise ValueError("At least two beats are required for beat-aligned chords.")
+
+    path = Path(audio_path).expanduser().resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"Audio file not found: {path}")
+
+    resolved = resolve_device(device) if device is not None else None
+    use_gpu = None if resolved is None else resolved.type == "cuda"
+    try:
+        with _allow_legacy_torch_load():
+            ensemble = load_ensemble(use_gpu, device=resolved)
+        entry = DataEntry()
+        entry.prop.set("sr", DEFAULT_SR)
+        entry.prop.set("hop_length", DEFAULT_HOP_LENGTH)
+        entry.append_file(str(path), io.MusicIO, "music")
+        entry.append_extractor(CQTV2, "cqt")
+        model_probs = [net.inference(entry.cqt) for net in ensemble]
+        avg_probs = [
+            np.mean([p[i] for p in model_probs], axis=0)
+            for i in range(len(model_probs[0]))
+        ]
+        del model_probs
+        del ensemble
+    finally:
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".txt", delete=False, encoding="utf-8"
+        ) as tmp:
+            tmp.write(CLEAN_CHORD_TEMPLATE)
+            tmp_path = tmp.name
+        decoder = XHMMDecoder(
+            diff_trans_penalty=0.0,
+            template_file=tmp_path,
+        )
+        names, logprob = decoder.get_chord_tag_obs(avg_probs)
+    finally:
+        if tmp_path is not None:
+            Path(tmp_path).unlink(missing_ok=True)
+
+    delta = DEFAULT_HOP_LENGTH / DEFAULT_SR
+    n_frames = logprob.shape[0]
+    n_beats = len(beats) - 1
+    per_beat = np.zeros((n_beats, len(names)), dtype=float)
+    for i in range(n_beats):
+        ia = max(0, min(int(round(float(beats[i]) / delta)), n_frames - 1))
+        ib = max(ia + 1, min(int(round(float(beats[i + 1]) / delta)), n_frames))
+        per_beat[i] = logprob[ia:ib].mean(axis=0)
+    per_beat -= per_beat.max(axis=1, keepdims=True)
+
+    roots = np.array(
+        [_clean_root_pc(nm) if _clean_root_pc(nm) is not None else -1 for nm in names]
+    )
+    bass_pcs, bass_confs = _beat_bass_pitch_classes(path, [float(b) for b in beats])
+    for i in range(n_beats):
+        if bass_confs[i] < bass_confidence:
+            continue
+        mask = roots == bass_pcs[i]
+        if mask.any():
+            # Lift the best chord with the sounding bass root to the top of the
+            # beat's candidate list when the model is holding another root.
+            per_beat[i, mask] += (per_beat[i].max() - per_beat[i, mask].max()) + 0.01
+
+    # Slight preference for chords diatonic to the detected key. This resolves
+    # close major/minor ambiguities (e.g. G# major vs G# minor in F# major)
+    # without overriding confident borrowed chords.
+    try:
+        from vamp.merge import estimate_key
+
+        key_chords: list[dict] = []
+        for i, best_idx in enumerate(per_beat.argmax(axis=1)):
+            label = str(names[int(best_idx)])
+            if label == "N":
+                continue
+            start = round(float(beats[i]), 4)
+            end = round(float(beats[i + 1]), 4)
+            if key_chords and key_chords[-1]["chord"] == label:
+                key_chords[-1]["end"] = end
+            else:
+                key_chords.append({"start": start, "end": end, "chord": label})
+        if key_chords:
+            key_info = estimate_key(key_chords)
+            tonic_pc = _CLEAN_ROOT_TO_PC.get(str(key_info.get("tonic") or ""))
+            mode = str(key_info.get("mode") or "major")
+            if tonic_pc is not None:
+                if mode == "minor":
+                    degrees = (
+                        (0, "min"), (2, "dim"), (3, "maj"), (5, "min"),
+                        (7, "min"), (8, "maj"), (10, "maj"),
+                    )
+                else:
+                    degrees = (
+                        (0, "maj"), (2, "min"), (4, "min"), (5, "maj"),
+                        (7, "maj"), (9, "min"), (11, "dim"),
+                    )
+                diatonic = {(tonic_pc + offset) % 12: q for offset, q in degrees}
+                for j, name in enumerate(names):
+                    if ":" not in name:
+                        continue
+                    root, quality = name.split(":", 1)
+                    pc = _CLEAN_ROOT_TO_PC.get(root)
+                    if pc is not None and diatonic.get(pc) == quality:
+                        per_beat[:, j] += 0.3
+    except Exception:  # noqa: BLE001
+        pass
+
+    raw: list[dict] = []
+    for i, best_idx in enumerate(per_beat.argmax(axis=1)):
+        label = str(names[int(best_idx)])
+        start = round(float(beats[i]), 4)
+        end = round(float(beats[i + 1]), 4)
+        if raw and raw[-1]["chord"] == label:
+            raw[-1]["end_time"] = end
+        else:
+            raw.append({"start_time": start, "end_time": end, "chord": label})
+
+    # Absorb sub-half-second beat wobbles into the preceding chord so single
+    # beat blips do not become transient chord changes on the lyric sheet.
+    cleaned: list[dict] = []
+    for segment in raw:
+        duration = float(segment["end_time"]) - float(segment["start_time"])
+        if cleaned and (duration < 0.5 or cleaned[-1]["chord"] == segment["chord"]):
+            cleaned[-1]["end_time"] = segment["end_time"]
+        else:
+            cleaned.append(segment)
+    return cleaned
+
 
 @contextmanager
 def _allow_legacy_torch_load() -> Iterator[None]:
@@ -183,21 +395,28 @@ def save_chords(
     output_path: Path | str,
     *,
     beats_path: Path | str | None = None,
-    chord_dict_name: str = "submission",
+    chord_dict_name: str = "clean",
     device: str | None = None,
 ) -> dict:
     """Detect chords, optionally snap to beats JSON, and write output JSON."""
-    raw = detect_raw_chords(
-        audio_path,
-        chord_dict_name=chord_dict_name,
-        device=device,
-    )
     beats: list[float] = []
+    downbeats: list[float] = []
     if beats_path is not None:
         beats_file = Path(beats_path).expanduser().resolve()
         if not beats_file.is_file():
             raise FileNotFoundError(f"Beats JSON not found: {beats_file}")
-        beats = [float(t) for t in json.loads(beats_file.read_text()).get("beats", [])]
+        beats_data = json.loads(beats_file.read_text())
+        beats = [float(t) for t in beats_data.get("beats", [])]
+        downbeats = [float(t) for t in beats_data.get("downbeats", [])]
+
+    if chord_dict_name == "clean" and len(beats) >= 2:
+        raw = detect_clean_chords(audio_path, beats, device=device)
+    else:
+        raw = detect_raw_chords(
+            audio_path,
+            chord_dict_name="ismir2017" if chord_dict_name == "clean" else chord_dict_name,
+            device=device,
+        )
 
     chords = smooth_chord_flickers(snap_chords_to_beats(raw, beats))
     data = {

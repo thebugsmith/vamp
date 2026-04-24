@@ -635,10 +635,43 @@ def anchor_chords_to_lyrics(
             # above the end of the line instead of only inside the outro block.
             last_line.setdefault("trailing_chords", []).append(_make_chord_ref(tail_bucket.pop(0)))
 
+    # Every lyric line should show the chord that is already sounding at its
+    # start, even when that chord began on an earlier line. Attach it as a
+    # leading chord so the new line never starts without its active harmony.
+    for line in lines:
+        if not line.get("words"):
+            continue
+        line_start = float(line["start"])
+        active: dict | None = None
+        for chord in chord_list:
+            if chord["start"] < line_start - 1e-6 and chord["end"] > line_start + 1e-6:
+                active = chord
+        if active is None:
+            continue
+        first_word = line["words"][0]
+        attached_ids: set[int] = set(first_word.get("chord_ids") or [])
+        if "chord_id" in first_word:
+            attached_ids.add(int(first_word["chord_id"]))
+        if active["id"] in attached_ids:
+            continue
+        existing_leading = line.get("leading_chords") or []
+        if any(ref.get("chord_id") == active["id"] for ref in existing_leading):
+            continue
+        leading = list(existing_leading)
+        leading.append(_make_chord_ref(active))
+        leading.sort(key=lambda ref: ref["start"])
+        line["leading_chords"] = leading
+
     timeline: list[dict] = []
     for li, line in enumerate(lines):
         if li in instrumental_buckets:
-            timeline.append(_make_instrumental_line(instrumental_buckets[li]))
+            inst_line = _make_instrumental_line(instrumental_buckets[li])
+            # A chord held across the next lyric line's start belongs to the
+            # instrumental block only up to that boundary; the lyric line gets
+            # it as a leading chord above.
+            if inst_line["end"] > line["start"]:
+                inst_line["end"] = round(float(line["start"]), 4)
+            timeline.append(inst_line)
         timeline.append(line)
 
     if tail_bucket:
