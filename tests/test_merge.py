@@ -23,6 +23,9 @@ class TestMerge(unittest.TestCase):
         self.assertEqual(format_chord("Eb:maj/3", use_flats=True), "Eb")
         self.assertEqual(format_chord("Eb:maj", transpose=-3, use_flats=False), "C")
         self.assertEqual(format_chord("C:min", transpose=-3, use_flats=False), "Am")
+        self.assertEqual(format_chord("C:maj7"), "Cmaj7")
+        self.assertEqual(format_chord("A:min7"), "Am7")
+        self.assertEqual(format_chord("G:7"), "G7")
 
     def test_single_key_eb_major(self) -> None:
         chords = [

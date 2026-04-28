@@ -173,9 +173,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     chords.add_argument(
         "--chord-dict",
-        default="clean",
-        choices=("clean", "submission", "ismir2017", "full"),
-        help="Chord vocabulary (default: clean = maj/min triads with bass repair).",
+        default="rich",
+        choices=("rich", "clean", "submission", "ismir2017", "full"),
+        help=(
+            "Chord vocabulary (default: rich = triads, seventh, sus, dim, aug "
+            "names with bass repair; clean = plain maj/min triads)."
+        ),
     )
     chords.add_argument(
         "--device",

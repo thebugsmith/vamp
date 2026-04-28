@@ -11,6 +11,10 @@ from pathlib import Path
 import torch
 
 CLEAN_CHORD_TEMPLATE = "C:maj\nC:min\nN\n"
+RICH_CHORD_TEMPLATE = (
+    "C:maj\nC:min\nC:maj7\nC:min7\nC:7\nC:min6\nC:maj6\n"
+    "C:sus4\nC:sus2\nC:dim\nC:hdim7\nC:dim7\nC:aug\nN\n"
+)
 _CLEAN_ROOT_TO_PC = {
     "C": 0, "B#": 0, "C#": 1, "Db": 1, "D": 2, "D#": 3, "Eb": 3,
     "E": 4, "Fb": 4, "E#": 5, "F": 5, "F#": 6, "Gb": 6, "G": 7,
@@ -65,21 +69,16 @@ def _beat_bass_pitch_classes(
     return pcs, confs
 
 
-def detect_clean_chords(
+def _detect_chords(
     audio_path: Path | str,
     beats: list[float],
     *,
+    template_text: str,
+    apply_extension_penalties: bool,
     device: str | None = None,
     bass_confidence: float = 0.25,
 ) -> list[dict]:
-    """Recognize chord changes on a beat grid using a clean maj/min vocabulary.
-
-    lv-chordia's extended dictionary tends to pick inversions and sevenths for
-    plain triads (e.g. ``Eb:min7`` instead of ``D#:min``).  Decode the same
-    five-model ensemble probabilities over a triad vocabulary, and use the bass
-    pitch class per beat to repair early/ambiguous stretches where the model
-    holds one chord while the bass already moves (common in arpeggiated intros).
-    """
+    """Decode beat-aligned chords from the lv-chordia ensemble probabilities."""
     import tempfile
 
     import numpy as np
@@ -124,7 +123,7 @@ def detect_clean_chords(
         with tempfile.NamedTemporaryFile(
             "w", suffix=".txt", delete=False, encoding="utf-8"
         ) as tmp:
-            tmp.write(CLEAN_CHORD_TEMPLATE)
+            tmp.write(template_text)
             tmp_path = tmp.name
         decoder = XHMMDecoder(
             diff_trans_penalty=0.0,
@@ -144,6 +143,21 @@ def detect_clean_chords(
         ib = max(ia + 1, min(int(round(float(beats[i + 1]) / delta)), n_frames))
         per_beat[i] = logprob[ia:ib].mean(axis=0)
     per_beat -= per_beat.max(axis=1, keepdims=True)
+
+    if apply_extension_penalties:
+        # lv-chordia's min7 head is biased high and would relabel most plain
+        # minor triads as min7. Penalize min7 hard, non-maj7 extensions mildly,
+        # and keep maj7 at face value so genuine seventh colours survive.
+        for j, name in enumerate(names):
+            if ":" not in name:
+                continue
+            quality = name.split(":", 1)[1]
+            if quality == "min7":
+                per_beat[:, j] -= 2.0
+            elif quality in ("maj", "min", "dim", "aug", "maj7"):
+                continue
+            else:
+                per_beat[:, j] -= 1.5
 
     roots = np.array(
         [_clean_root_pc(nm) if _clean_root_pc(nm) is not None else -1 for nm in names]
@@ -195,8 +209,13 @@ def detect_clean_chords(
                     if ":" not in name:
                         continue
                     root, quality = name.split(":", 1)
+                    base_quality = quality
+                    if quality in ("maj7", "maj6", "maj9"):
+                        base_quality = "maj"
+                    elif quality in ("min7", "min6", "min9"):
+                        base_quality = "min"
                     pc = _CLEAN_ROOT_TO_PC.get(root)
-                    if pc is not None and diatonic.get(pc) == quality:
+                    if pc is not None and diatonic.get(pc) == base_quality:
                         per_beat[:, j] += 0.3
     except Exception:  # noqa: BLE001
         pass
@@ -221,6 +240,48 @@ def detect_clean_chords(
         else:
             cleaned.append(segment)
     return cleaned
+
+
+def detect_clean_chords(
+    audio_path: Path | str,
+    beats: list[float],
+    *,
+    device: str | None = None,
+    bass_confidence: float = 0.25,
+) -> list[dict]:
+    """Recognize beat-aligned chords with a plain maj/min triad vocabulary."""
+    return _detect_chords(
+        audio_path,
+        beats,
+        template_text=CLEAN_CHORD_TEMPLATE,
+        apply_extension_penalties=False,
+        device=device,
+        bass_confidence=bass_confidence,
+    )
+
+
+def detect_rich_chords(
+    audio_path: Path | str,
+    beats: list[float],
+    *,
+    device: str | None = None,
+    bass_confidence: float = 0.25,
+) -> list[dict]:
+    """Recognize beat-aligned chords keeping seventh and colour chord names.
+
+    Uses a vocabulary with triads, maj7/min7, dominant 7, 6th, sus, dim and aug
+    qualities. Bass-root repair fixes the root on arpeggiated passages; the
+    asymmetric extension penalties keep maj7/min7 labels when the model has
+    real evidence instead of collapsing everything to triads.
+    """
+    return _detect_chords(
+        audio_path,
+        beats,
+        template_text=RICH_CHORD_TEMPLATE,
+        apply_extension_penalties=True,
+        device=device,
+        bass_confidence=bass_confidence,
+    )
 
 
 @contextmanager
@@ -395,7 +456,7 @@ def save_chords(
     output_path: Path | str,
     *,
     beats_path: Path | str | None = None,
-    chord_dict_name: str = "clean",
+    chord_dict_name: str = "rich",
     device: str | None = None,
 ) -> dict:
     """Detect chords, optionally snap to beats JSON, and write output JSON."""
@@ -409,12 +470,18 @@ def save_chords(
         beats = [float(t) for t in beats_data.get("beats", [])]
         downbeats = [float(t) for t in beats_data.get("downbeats", [])]
 
-    if chord_dict_name == "clean" and len(beats) >= 2:
+    if chord_dict_name == "rich" and len(beats) >= 2:
+        raw = detect_rich_chords(audio_path, beats, device=device)
+    elif chord_dict_name == "clean" and len(beats) >= 2:
         raw = detect_clean_chords(audio_path, beats, device=device)
     else:
         raw = detect_raw_chords(
             audio_path,
-            chord_dict_name="ismir2017" if chord_dict_name == "clean" else chord_dict_name,
+            chord_dict_name=(
+                "submission"
+                if chord_dict_name == "rich"
+                else "ismir2017" if chord_dict_name == "clean" else chord_dict_name
+            ),
             device=device,
         )
 
