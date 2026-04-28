@@ -1,16 +1,16 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:chordi/models/app_settings.dart';
-import 'package:chordi/models/library_song.dart';
-import 'package:chordi/music/chord_voicings.dart';
-import 'package:chordi/screens/player_screen.dart';
-import 'package:chordi/services/audio_controller.dart';
-import 'package:chordi/state/providers.dart';
-import 'package:chordi/theme/app_theme.dart';
-import 'package:chordi/widgets/chord_timeline_rail.dart';
-import 'package:chordi/widgets/fretboard_painter.dart';
-import 'package:chordi/widgets/telemetry_sheets.dart';
+import 'package:vamp/models/app_settings.dart';
+import 'package:vamp/models/library_song.dart';
+import 'package:vamp/music/chord_voicings.dart';
+import 'package:vamp/screens/player_screen.dart';
+import 'package:vamp/services/audio_controller.dart';
+import 'package:vamp/state/providers.dart';
+import 'package:vamp/theme/app_theme.dart';
+import 'package:vamp/widgets/chord_timeline_rail.dart';
+import 'package:vamp/widgets/fretboard_painter.dart';
+import 'package:vamp/widgets/telemetry_sheets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,7 +18,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _FakeAudioController implements ChordiAudioController {
+class _FakeAudioController implements VampAudioController {
   @override
   final ValueNotifier<double> positionSeconds = ValueNotifier<double>(0.0);
 
@@ -150,7 +150,7 @@ void main() {
   late LibrarySong sampleSong;
 
   setUp(() async {
-    tempRoot = await Directory.systemTemp.createTemp('chordi_player_test_');
+    tempRoot = await Directory.systemTemp.createTemp('vamp_player_test_');
     songDir = Directory(p.join(tempRoot.path, 'Test Artist - Test Song'));
     await songDir.create(recursive: true);
 

@@ -114,7 +114,7 @@ class _ChordTimelineRailState extends State<ChordTimelineRail> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ChordiColors.of(context);
+    final colors = VampColors.of(context);
     final radius = BorderRadius.circular(12);
 
     return Container(
@@ -189,7 +189,7 @@ class _ChordTimelinePainter extends CustomPainter {
   final double? loopEnd;
   final double pixelsPerSecond;
   final double playheadFraction;
-  final ChordiColors colors;
+  final VampColors colors;
 
   int _lowerBound(List<double> values, double target) {
     var lo = 0;
@@ -241,7 +241,7 @@ class _ChordTimelinePainter extends CustomPainter {
     final tp = TextPainter(
       text: TextSpan(
         text: label,
-        style: chordiMonoStyle(
+        style: vampMonoStyle(
           fontSize: 9,
           fontWeight: FontWeight.w700,
           color: colors.onAccent,
@@ -363,7 +363,7 @@ class _ChordTimelinePainter extends CustomPainter {
       final emptyPainter = TextPainter(
         text: TextSpan(
           text: 'No chords',
-          style: chordiMonoStyle(
+          style: vampMonoStyle(
             fontSize: 12,
             fontWeight: FontWeight.w500,
             color: colors.muted,
@@ -460,7 +460,7 @@ class _ChordTimelinePainter extends CustomPainter {
           final labelPainter = TextPainter(
             text: TextSpan(
               text: rawLabel,
-              style: chordiMonoStyle(
+              style: vampMonoStyle(
                 fontSize: labelFontSize,
                 fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
                 color: labelColor,

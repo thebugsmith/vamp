@@ -1,8 +1,8 @@
-import 'package:chordi/main.dart';
-import 'package:chordi/models/library_song.dart';
-import 'package:chordi/services/laptop_api_service.dart';
-import 'package:chordi/state/providers.dart';
-import 'package:chordi/theme/app_theme.dart';
+import 'package:vamp/main.dart';
+import 'package:vamp/models/library_song.dart';
+import 'package:vamp/services/laptop_api_service.dart';
+import 'package:vamp/state/providers.dart';
+import 'package:vamp/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,7 +19,7 @@ class _OfflineServerHealthNotifier extends ServerHealthNotifier {
 }
 
 void main() {
-  testWidgets('ChordiApp mounts HomeShell and navigates all 3 dock tabs', (
+  testWidgets('VampApp mounts HomeShell and navigates all 3 dock tabs', (
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({});
@@ -32,7 +32,7 @@ void main() {
           librarySongsProvider.overrideWith(_EmptyLibraryNotifier.new),
           serverHealthProvider.overrideWith(_OfflineServerHealthNotifier.new),
         ],
-        child: const ChordiApp(),
+        child: const VampApp(),
       ),
     );
     await tester.pumpAndSettle();
@@ -40,11 +40,11 @@ void main() {
     final materialApp = tester.widget<MaterialApp>(find.byType(MaterialApp));
     expect(materialApp.themeMode, ThemeMode.dark);
     expect(
-      materialApp.darkTheme?.extension<ChordiColors>()?.canvas,
+      materialApp.darkTheme?.extension<VampColors>()?.canvas,
       const Color(0xFF101114),
     );
     expect(
-      materialApp.theme?.extension<ChordiColors>()?.accent,
+      materialApp.theme?.extension<VampColors>()?.accent,
       const Color(0xFFFF4D2D),
     );
 

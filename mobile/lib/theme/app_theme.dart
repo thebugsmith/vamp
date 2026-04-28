@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
-/// Design tokens for Chordi's Studio Hardware Dark and Swiss Print Light themes.
+/// Design tokens for Vamp's Studio Hardware Dark and Swiss Print Light themes.
 @immutable
-class ChordiColors extends ThemeExtension<ChordiColors> {
-  const ChordiColors({
+class VampColors extends ThemeExtension<VampColors> {
+  const VampColors({
     required this.canvas,
     required this.surface,
     required this.elevated,
@@ -28,7 +28,7 @@ class ChordiColors extends ThemeExtension<ChordiColors> {
   final Color onAccent;
 
   /// Option A: Studio Hardware Dark (default).
-  static const ChordiColors dark = ChordiColors(
+  static const VampColors dark = VampColors(
     canvas: Color(0xFF101114),
     surface: Color(0xFF191B20),
     elevated: Color(0xFF22252C),
@@ -42,7 +42,7 @@ class ChordiColors extends ThemeExtension<ChordiColors> {
   );
 
   /// Option B: Swiss Print Light (Daylight).
-  static const ChordiColors light = ChordiColors(
+  static const VampColors light = VampColors(
     canvas: Color(0xFFF6F7F5),
     surface: Color(0xFFFFFFFF),
     elevated: Color(0xFFEEF0ED),
@@ -55,14 +55,14 @@ class ChordiColors extends ThemeExtension<ChordiColors> {
     onAccent: Color(0xFFFFFFFF),
   );
 
-  static ChordiColors of(BuildContext context) {
-    final ext = Theme.of(context).extension<ChordiColors>();
+  static VampColors of(BuildContext context) {
+    final ext = Theme.of(context).extension<VampColors>();
     if (ext != null) return ext;
     return Theme.of(context).brightness == Brightness.dark ? dark : light;
   }
 
   @override
-  ChordiColors copyWith({
+  VampColors copyWith({
     Color? canvas,
     Color? surface,
     Color? elevated,
@@ -74,7 +74,7 @@ class ChordiColors extends ThemeExtension<ChordiColors> {
     Color? accentSoft,
     Color? onAccent,
   }) {
-    return ChordiColors(
+    return VampColors(
       canvas: canvas ?? this.canvas,
       surface: surface ?? this.surface,
       elevated: elevated ?? this.elevated,
@@ -89,9 +89,9 @@ class ChordiColors extends ThemeExtension<ChordiColors> {
   }
 
   @override
-  ChordiColors lerp(ThemeExtension<ChordiColors>? other, double t) {
-    if (other is! ChordiColors) return this;
-    return ChordiColors(
+  VampColors lerp(ThemeExtension<VampColors>? other, double t) {
+    if (other is! VampColors) return this;
+    return VampColors(
       canvas: Color.lerp(canvas, other.canvas, t)!,
       surface: Color.lerp(surface, other.surface, t)!,
       elevated: Color.lerp(elevated, other.elevated, t)!,
@@ -107,7 +107,7 @@ class ChordiColors extends ThemeExtension<ChordiColors> {
 }
 
 /// Monospace TextStyle with tabular figures for BPM, timers, chords, and frets.
-TextStyle chordiMonoStyle({
+TextStyle vampMonoStyle({
   double fontSize = 13,
   FontWeight fontWeight = FontWeight.w500,
   Color? color,
@@ -129,13 +129,13 @@ TextStyle chordiMonoStyle({
 class AppTheme {
   const AppTheme._();
 
-  static ThemeData dark() => _build(ChordiColors.dark, Brightness.dark);
+  static ThemeData dark() => _build(VampColors.dark, Brightness.dark);
 
-  static ThemeData light() => _build(ChordiColors.light, Brightness.light);
+  static ThemeData light() => _build(VampColors.light, Brightness.light);
 
   static ThemeData forMode({required bool isDark}) => isDark ? dark() : light();
 
-  static ThemeData _build(ChordiColors colors, Brightness brightness) {
+  static ThemeData _build(VampColors colors, Brightness brightness) {
     final scheme = ColorScheme(
       brightness: brightness,
       primary: colors.accent,

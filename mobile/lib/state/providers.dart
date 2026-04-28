@@ -9,7 +9,7 @@ import '../models/song_overrides.dart';
 import '../services/laptop_api_service.dart';
 import '../services/local_library_service.dart';
 
-const String appSettingsPrefsKey = 'chordi_app_settings_v1';
+const String appSettingsPrefsKey = 'vamp_app_settings_v1';
 
 final sharedPreferencesProvider = Provider<SharedPreferences>(
   (ref) => throw UnimplementedError(

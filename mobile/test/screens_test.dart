@@ -1,14 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:chordi/models/library_song.dart';
-import 'package:chordi/models/song_overrides.dart';
-import 'package:chordi/screens/library_screen.dart';
-import 'package:chordi/screens/upload_screen.dart';
-import 'package:chordi/services/laptop_api_service.dart';
-import 'package:chordi/services/local_library_service.dart';
-import 'package:chordi/state/providers.dart';
-import 'package:chordi/theme/app_theme.dart';
+import 'package:vamp/models/library_song.dart';
+import 'package:vamp/models/song_overrides.dart';
+import 'package:vamp/screens/library_screen.dart';
+import 'package:vamp/screens/upload_screen.dart';
+import 'package:vamp/services/laptop_api_service.dart';
+import 'package:vamp/services/local_library_service.dart';
+import 'package:vamp/state/providers.dart';
+import 'package:vamp/theme/app_theme.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';

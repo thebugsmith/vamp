@@ -92,7 +92,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   }
 
   Future<void> _confirmDelete(LibrarySong song) async {
-    final colors = ChordiColors.of(context);
+    final colors = VampColors.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -136,7 +136,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   }
 
   Future<void> _showSongActions(LibrarySong song) async {
-    final colors = ChordiColors.of(context);
+    final colors = VampColors.of(context);
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: colors.surface,
@@ -232,7 +232,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ChordiColors.of(context);
+    final colors = VampColors.of(context);
     final isDark = ref.watch(appSettingsProvider.select((s) => s.isDarkMode));
     final laptopBaseUrl =
         ref.watch(appSettingsProvider.select((s) => s.laptopBaseUrl));
@@ -393,7 +393,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                           const SizedBox(width: 5),
                           Text(
                             _sortLabel(sortOrder),
-                            style: chordiMonoStyle(
+                            style: vampMonoStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
                               color: colors.ink,
@@ -427,7 +427,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       Center(
                         child: Text(
                           'Scanning ChordBook...',
-                          style: chordiMonoStyle(
+                          style: vampMonoStyle(
                             fontSize: 12,
                             color: colors.muted,
                           ),
@@ -620,7 +620,7 @@ class _LibraryTopBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ChordiColors.of(context);
+    final colors = VampColors.of(context);
     final configured =
         laptopBaseUrl != null && laptopBaseUrl!.trim().isNotEmpty;
     final reachable = healthAsync.valueOrNull?.reachable == true;
@@ -668,7 +668,7 @@ class _LibraryTopBar extends StatelessWidget {
                   const SizedBox(width: 8),
                   Text(
                     '$songCount',
-                    style: chordiMonoStyle(
+                    style: vampMonoStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
                       color: colors.muted,
@@ -703,7 +703,7 @@ class _LibraryTopBar extends StatelessWidget {
                   const SizedBox(width: 6),
                   Text(
                     pillLabel,
-                    style: chordiMonoStyle(
+                    style: vampMonoStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
                       color: colors.ink,
@@ -748,7 +748,7 @@ class _SongRow extends StatelessWidget {
   });
 
   final LibrarySong song;
-  final ChordiColors colors;
+  final VampColors colors;
   final bool isDark;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
@@ -841,7 +841,7 @@ class _SongRow extends StatelessWidget {
                               ),
                               child: Text(
                                 metaLine,
-                                style: chordiMonoStyle(
+                                style: vampMonoStyle(
                                   fontSize: 10.5,
                                   fontWeight: FontWeight.w600,
                                   color: colors.muted,
@@ -864,7 +864,7 @@ class _SongRow extends StatelessWidget {
                               ),
                               child: Text(
                                 'No audio',
-                                style: chordiMonoStyle(
+                                style: vampMonoStyle(
                                   fontSize: 10.5,
                                   color: colors.inactiveLyrics,
                                 ),
@@ -906,7 +906,7 @@ class _AlbumArtTile extends StatelessWidget {
   });
 
   final LibrarySong song;
-  final ChordiColors colors;
+  final VampColors colors;
   final bool isDark;
 
   String _initials(String title) {
@@ -938,7 +938,7 @@ class _AlbumArtTile extends StatelessWidget {
       ),
       child: Text(
         _initials(song.title),
-        style: chordiMonoStyle(
+        style: vampMonoStyle(
           fontSize: 16,
           fontWeight: FontWeight.w800,
           color: isDark ? colors.accent : const Color(0xFF2B241D),
@@ -992,7 +992,7 @@ class _EmptyMessage extends StatelessWidget {
     this.actions = const [],
   });
 
-  final ChordiColors colors;
+  final VampColors colors;
   final IconData icon;
   final String title;
   final String subtitle;

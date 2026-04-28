@@ -15,7 +15,7 @@ Future<void> showChordInspectorSheet(
   required bool leftHanded,
   required Future<void> Function(ChordVoicing voicing) onPlayVoicing,
 }) {
-  final colors = ChordiColors.of(context);
+  final colors = VampColors.of(context);
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -107,7 +107,7 @@ class _ChordInspectorSheetState extends State<_ChordInspectorSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ChordiColors.of(context);
+    final colors = VampColors.of(context);
     final hasVoicings = _voicings.isNotEmpty;
 
     return SafeArea(
@@ -143,7 +143,7 @@ class _ChordInspectorSheetState extends State<_ChordInspectorSheet> {
                     children: [
                       Text(
                         widget.displayLabel,
-                        style: chordiMonoStyle(
+                        style: vampMonoStyle(
                           fontSize: 28,
                           fontWeight: FontWeight.w700,
                           color: colors.ink,
@@ -174,7 +174,7 @@ class _ChordInspectorSheetState extends State<_ChordInspectorSheet> {
                     ),
                     child: Text(
                       '${_pageIndex + 1} / ${_voicings.length}',
-                      style: chordiMonoStyle(
+                      style: vampMonoStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
                         color: colors.muted,
@@ -197,7 +197,7 @@ class _ChordInspectorSheetState extends State<_ChordInspectorSheet> {
                 ),
                 child: Text(
                   'No diagram available for ${widget.displayLabel}',
-                  style: chordiMonoStyle(
+                  style: vampMonoStyle(
                     fontSize: 13,
                     color: colors.muted,
                   ),
@@ -255,7 +255,7 @@ class _ChordInspectorSheetState extends State<_ChordInspectorSheet> {
                                 const SizedBox(height: 6),
                                 Text(
                                   voicing.label,
-                                  style: chordiMonoStyle(
+                                  style: vampMonoStyle(
                                     fontSize: 13,
                                     fontWeight: FontWeight.w600,
                                     color: colors.ink,
@@ -277,7 +277,7 @@ class _ChordInspectorSheetState extends State<_ChordInspectorSheet> {
                                   ),
                                   child: Text(
                                     _formatFretStrip(voicing),
-                                    style: chordiMonoStyle(
+                                    style: vampMonoStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w500,
                                       color: colors.muted,
@@ -396,7 +396,7 @@ class _InspectorBadge extends StatelessWidget {
   });
 
   final String label;
-  final ChordiColors colors;
+  final VampColors colors;
   final bool highlighted;
 
   @override
@@ -413,7 +413,7 @@ class _InspectorBadge extends StatelessWidget {
       ),
       child: Text(
         label,
-        style: chordiMonoStyle(
+        style: vampMonoStyle(
           fontSize: 11,
           fontWeight: FontWeight.w600,
           color: highlighted ? colors.accent : colors.muted,

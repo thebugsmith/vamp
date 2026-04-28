@@ -17,7 +17,7 @@ class FretboardPainter extends CustomPainter {
   });
 
   final ChordVoicing voicing;
-  final ChordiColors colors;
+  final VampColors colors;
   final bool leftHanded;
   final bool showFingerNumbers;
 
@@ -110,7 +110,7 @@ class FretboardPainter extends CustomPainter {
       final markerPainter = TextPainter(
         text: TextSpan(
           text: '${baseFret}fr',
-          style: chordiMonoStyle(
+          style: vampMonoStyle(
             fontSize: markerFontSize,
             fontWeight: FontWeight.w600,
             color: colors.muted,
@@ -216,7 +216,7 @@ class FretboardPainter extends CustomPainter {
           final textPainter = TextPainter(
             text: TextSpan(
               text: '$finger',
-              style: chordiMonoStyle(
+              style: vampMonoStyle(
                 fontSize: numberFontSize,
                 fontWeight: FontWeight.w700,
                 color: colors.onAccent,
@@ -277,7 +277,7 @@ class FretboardDiagram extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ChordiColors.of(context);
+    final colors = VampColors.of(context);
     final activeVoicing = voicing;
     final hasTitle =
         showTitle && chordLabel != null && chordLabel!.trim().isNotEmpty;
@@ -291,7 +291,7 @@ class FretboardDiagram extends StatelessWidget {
         ? Center(
             child: Text(
               '-',
-              style: chordiMonoStyle(
+              style: vampMonoStyle(
                 fontSize: compact ? 18 : 26,
                 fontWeight: FontWeight.w600,
                 color: colors.muted,
@@ -318,7 +318,7 @@ class FretboardDiagram extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
-            style: chordiMonoStyle(
+            style: vampMonoStyle(
               fontSize: compact ? 12 : 16,
               fontWeight: FontWeight.w700,
               color: activeVoicing == null ? colors.muted : colors.ink,
@@ -341,7 +341,7 @@ class FretboardDiagram extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
-            style: chordiMonoStyle(
+            style: vampMonoStyle(
               fontSize: 10.5,
               fontWeight: FontWeight.w500,
               color: colors.muted,

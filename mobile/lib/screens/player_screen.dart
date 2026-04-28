@@ -83,7 +83,7 @@ class PlayerScreen extends ConsumerStatefulWidget {
   });
 
   final LibrarySong song;
-  final ChordiAudioController? audioController;
+  final VampAudioController? audioController;
 
   @override
   ConsumerState<PlayerScreen> createState() => _PlayerScreenState();
@@ -92,7 +92,7 @@ class PlayerScreen extends ConsumerStatefulWidget {
 class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   static const List<double> _speedCycle = [0.50, 0.75, 0.85, 1.00, 1.25];
 
-  late final ChordiAudioController _audio;
+  late final VampAudioController _audio;
   late final bool _ownsAudioController;
   late final ScrollController _scrollController;
 
@@ -125,7 +125,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _scrollController = ScrollController();
 
     _ownsAudioController = widget.audioController == null;
-    _audio = widget.audioController ?? ChordiAudioController();
+    _audio = widget.audioController ?? VampAudioController();
 
     final settings = ref.read(appSettingsProvider);
     final initialLatencyMs = _overrides.latencyMs != 0
@@ -800,7 +800,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ChordiColors.of(context);
+    final colors = VampColors.of(context);
     final settings = ref.watch(appSettingsProvider);
     final chart = _chart;
 
@@ -854,7 +854,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     );
   }
 
-  Widget _buildTopBar(ChordiColors colors) {
+  Widget _buildTopBar(VampColors colors) {
     final title = _chart?.title ?? widget.song.title;
     final artist = _chart?.artist ?? widget.song.artist;
     final isFav = _overrides.favorite;
@@ -920,7 +920,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     );
   }
 
-  Widget _buildErrorState(ChordiColors colors) {
+  Widget _buildErrorState(VampColors colors) {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -939,7 +939,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               Text(
                 _loadError ?? 'Chart unavailable',
                 textAlign: TextAlign.center,
-                style: chordiMonoStyle(fontSize: 12.5, color: colors.ink),
+                style: vampMonoStyle(fontSize: 12.5, color: colors.ink),
               ),
               const SizedBox(height: 14),
               OutlinedButton(
@@ -958,7 +958,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   Widget _buildPlayerBody(
-    ChordiColors colors,
+    VampColors colors,
     AppSettings settings,
     SongChart chart,
   ) {
@@ -1034,7 +1034,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   // 2. CONSOLIDATED HARDWARE TELEMETRY STRIP
   // ===========================================================================
 
-  Widget _buildTelemetryStrip(ChordiColors colors, SongChart chart) {
+  Widget _buildTelemetryStrip(VampColors colors, SongChart chart) {
     final transposedKey = transposeKeyLabel(chart.key, _totalShift);
     final compactKey = _compactKeyLabel(transposedKey);
     final capoLabel = _effectiveTranspose != 0
@@ -1117,7 +1117,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         .replaceAll(RegExp(r'\s+minor$', caseSensitive: false), 'm');
   }
 
-  Widget _divider(ChordiColors colors) {
+  Widget _divider(VampColors colors) {
     return Container(width: 1, color: colors.border);
   }
 
@@ -1125,7 +1125,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   // 4. CHORD DOCK (SPLIT / ALL CHORDS / FULLSCREEN)
   // ===========================================================================
 
-  Widget _buildViewModeToggleButton(ChordiColors colors) {
+  Widget _buildViewModeToggleButton(VampColors colors) {
     return Material(
       color: colors.surface,
       borderRadius: BorderRadius.circular(7),
@@ -1157,7 +1157,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   Widget _buildSplitChordDock(
-    ChordiColors colors,
+    VampColors colors,
     AppSettings settings,
     SongChart chart, {
     required bool useFlats,
@@ -1259,7 +1259,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   Widget _buildAllChordsDock(
-    ChordiColors colors,
+    VampColors colors,
     AppSettings settings,
     SongChart chart, {
     required bool useFlats,
@@ -1286,7 +1286,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
           children: [
             Text(
               'ALL CHORDS (${uniqueChords.length})',
-              style: chordiMonoStyle(
+              style: vampMonoStyle(
                 fontSize: 10.5,
                 fontWeight: FontWeight.w700,
                 color: colors.muted,
@@ -1309,7 +1309,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
             ),
             child: Text(
               'No chords in chart',
-              style: chordiMonoStyle(fontSize: 12, color: colors.muted),
+              style: vampMonoStyle(fontSize: 12, color: colors.muted),
             ),
           )
         else
@@ -1364,7 +1364,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   Widget _buildFullscreenChordView(
-    ChordiColors colors,
+    VampColors colors,
     AppSettings settings,
     SongChart chart, {
     required bool useFlats,
@@ -1404,7 +1404,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
             children: [
               Text(
                 'CHORD FOCUS',
-                style: chordiMonoStyle(
+                style: vampMonoStyle(
                   fontSize: 10.5,
                   fontWeight: FontWeight.w700,
                   color: colors.muted,
@@ -1426,7 +1426,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   currentDisplay,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: chordiMonoStyle(
+                  style: vampMonoStyle(
                     fontSize: 44,
                     fontWeight: FontWeight.w700,
                     color: colors.ink,
@@ -1449,7 +1449,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   ),
                   child: Text(
                     'NEXT $nextDisplay',
-                    style: chordiMonoStyle(
+                    style: vampMonoStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                       color: colors.muted,
@@ -1558,7 +1558,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   // 5. ACTIVE A-B LOOP BANNER
   // ===========================================================================
 
-  Widget _buildLoopBanner(ChordiColors colors) {
+  Widget _buildLoopBanner(VampColors colors) {
     final isComplete = _loopStart != null && _loopEnd != null;
     final text = isComplete
         ? 'Looping ${_formatClock(_loopStart!)} - ${_formatClock(_loopEnd!)}'
@@ -1585,7 +1585,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               hint != null ? '$text | $hint' : text,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: chordiMonoStyle(
+              style: vampMonoStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w600,
                 color: colors.ink,
@@ -1600,7 +1600,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               child: Text(
                 'Clear',
-                style: chordiMonoStyle(
+                style: vampMonoStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w700,
                   color: colors.accent,
@@ -1618,7 +1618,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   // ===========================================================================
 
   Widget _buildSyncedLyrics(
-    ChordiColors colors,
+    VampColors colors,
     AppSettings settings,
     SongChart chart, {
     required bool useFlats,
@@ -1628,7 +1628,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       return Center(
         child: Text(
           'No synced lyrics in chart',
-          style: chordiMonoStyle(fontSize: 12.5, color: colors.muted),
+          style: vampMonoStyle(fontSize: 12.5, color: colors.muted),
         ),
       );
     }
@@ -1712,14 +1712,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     );
   }
 
-  Widget _buildSectionHeader(ChordiColors colors, String section) {
+  Widget _buildSectionHeader(VampColors colors, String section) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 14, 4, 6),
       child: Row(
         children: [
           Text(
             section.toUpperCase(),
-            style: chordiMonoStyle(
+            style: vampMonoStyle(
               fontSize: 10.5,
               fontWeight: FontWeight.w700,
               color: colors.muted,
@@ -1733,7 +1733,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     );
   }
 
-  Widget _buildKeyChangeBanner(ChordiColors colors, KeySection section) {
+  Widget _buildKeyChangeBanner(VampColors colors, KeySection section) {
     final shiftedKey = transposeKeyLabel(section.key, _totalShift);
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 10, 4, 4),
@@ -1762,7 +1762,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                     'KEY CHANGE: $shiftedKey',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: chordiMonoStyle(
+                    style: vampMonoStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w700,
                       color: colors.accent,
@@ -1772,7 +1772,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                 ),
                 Text(
                   _formatClock(section.start),
-                  style: chordiMonoStyle(fontSize: 10.5, color: colors.muted),
+                  style: vampMonoStyle(fontSize: 10.5, color: colors.muted),
                 ),
               ],
             ),
@@ -1783,7 +1783,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   Widget _buildInstrumentalLine(
-    ChordiColors colors,
+    VampColors colors,
     ChartLine line, {
     required bool isActiveLine,
     required bool inLoop,
@@ -1821,7 +1821,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               ),
               child: Text(
                 'INST',
-                style: chordiMonoStyle(
+                style: vampMonoStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.w700,
                   color: colors.muted,
@@ -1843,7 +1843,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   Widget _buildInstrumentalChordChip(
-    ChordiColors colors,
+    VampColors colors,
     ChordRef ref, {
     required bool useFlats,
     required bool simplify,
@@ -1871,7 +1871,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         ),
         child: Text(
           display,
-          style: chordiMonoStyle(
+          style: vampMonoStyle(
             fontSize: 12.5,
             fontWeight: FontWeight.w700,
             color: isActive
@@ -1885,7 +1885,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   Widget _buildLyricLine(
-    ChordiColors colors,
+    VampColors colors,
     ChartLine line, {
     required int lineIndex,
     required bool isActiveLine,
@@ -1980,7 +1980,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   Widget _buildFallbackTextLine(
-    ChordiColors colors,
+    VampColors colors,
     ChartLine line, {
     required Color textColor,
     required bool isActiveLine,
@@ -2025,7 +2025,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   Widget _buildStandaloneChordToken(
-    ChordiColors colors,
+    VampColors colors,
     ChordRef ref, {
     required bool useFlats,
     required bool simplify,
@@ -2048,7 +2048,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   Widget _buildWordToken(
-    ChordiColors colors,
+    VampColors colors,
     WordToken word, {
     required String wordKey,
     required bool reserveChordRow,
@@ -2092,7 +2092,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         final labelPainter = TextPainter(
           text: TextSpan(
             text: display,
-            style: chordiMonoStyle(
+            style: vampMonoStyle(
               fontSize: 12,
               fontWeight: FontWeight.w700,
               height: 1.0,
@@ -2222,7 +2222,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   Widget _buildChordBadge(
-    ChordiColors colors, {
+    VampColors colors, {
     required int chordId,
     required String fallbackHarte,
     required double seekTime,
@@ -2252,7 +2252,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               ),
               child: Text(
                 display,
-                style: chordiMonoStyle(
+                style: vampMonoStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w700,
                   color: colors.onAccent,
@@ -2264,7 +2264,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 1, vertical: 2),
               child: Text(
                 display,
-                style: chordiMonoStyle(
+                style: vampMonoStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
                   color: colors.accent.withValues(alpha: 0.58),
@@ -2279,7 +2279,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   // 7. FULL-WIDTH BOTTOM TRANSPORT BAR
   // ===========================================================================
 
-  Widget _buildTransportBar(ChordiColors colors, SongChart? chart) {
+  Widget _buildTransportBar(VampColors colors, SongChart? chart) {
     final hasAudio = widget.song.hasAudio;
     final duration = _effectiveDuration();
     final hasLoop =
@@ -2308,7 +2308,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                 child: Text(
                   'No audio file - chart view only',
                   textAlign: TextAlign.center,
-                  style: chordiMonoStyle(
+                  style: vampMonoStyle(
                     fontSize: 10.5,
                     fontWeight: FontWeight.w500,
                     color: colors.muted,
@@ -2343,7 +2343,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                 alignment: Alignment.centerLeft,
                                 child: Text(
                                   '${_formatClock(pos)} / ${_formatClock(duration)}',
-                                  style: chordiMonoStyle(
+                                  style: vampMonoStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w600,
                                     color: colors.muted,
@@ -2418,7 +2418,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   Widget _buildProgressScrubber(
-    ChordiColors colors, {
+    VampColors colors, {
     required SongChart? chart,
     required double duration,
     required bool enabled,
@@ -2479,7 +2479,7 @@ class _TelemetrySegment extends StatelessWidget {
   });
 
   final String label;
-  final ChordiColors colors;
+  final VampColors colors;
   final bool highlighted;
   final bool activeToggle;
   final VoidCallback? onTap;
@@ -2496,7 +2496,7 @@ class _TelemetrySegment extends StatelessWidget {
       child: Text(
         label,
         maxLines: 1,
-        style: chordiMonoStyle(
+        style: vampMonoStyle(
           fontSize: 10.5,
           fontWeight:
               (activeToggle || highlighted) ? FontWeight.w700 : FontWeight.w600,
@@ -2526,7 +2526,7 @@ class _TransportPillButton extends StatelessWidget {
   });
 
   final String label;
-  final ChordiColors colors;
+  final VampColors colors;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
   final bool highlighted;
@@ -2552,7 +2552,7 @@ class _TransportPillButton extends StatelessWidget {
           ),
           child: Text(
             label,
-            style: chordiMonoStyle(
+            style: vampMonoStyle(
               fontSize: 10.5,
               fontWeight: FontWeight.w700,
               color: highlighted ? colors.accent : colors.ink,
@@ -2581,7 +2581,7 @@ class _ScrubberPainter extends CustomPainter {
   final List<double> beats;
   final double? loopStart;
   final double? loopEnd;
-  final ChordiColors colors;
+  final VampColors colors;
   final bool enabled;
 
   @override

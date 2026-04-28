@@ -17,13 +17,13 @@ Future<void> main() async {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
       ],
-      child: const ChordiApp(),
+      child: const VampApp(),
     ),
   );
 }
 
-class ChordiApp extends ConsumerWidget {
-  const ChordiApp({super.key});
+class VampApp extends ConsumerWidget {
+  const VampApp({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -33,21 +33,21 @@ class ChordiApp extends ConsumerWidget {
             statusBarColor: Colors.transparent,
             statusBarIconBrightness: Brightness.light,
             statusBarBrightness: Brightness.dark,
-            systemNavigationBarColor: ChordiColors.dark.surface,
+            systemNavigationBarColor: VampColors.dark.surface,
             systemNavigationBarIconBrightness: Brightness.light,
-            systemNavigationBarDividerColor: ChordiColors.dark.border,
+            systemNavigationBarDividerColor: VampColors.dark.border,
           )
         : SystemUiOverlayStyle.dark.copyWith(
             statusBarColor: Colors.transparent,
             statusBarIconBrightness: Brightness.dark,
             statusBarBrightness: Brightness.light,
-            systemNavigationBarColor: ChordiColors.light.surface,
+            systemNavigationBarColor: VampColors.light.surface,
             systemNavigationBarIconBrightness: Brightness.dark,
-            systemNavigationBarDividerColor: ChordiColors.light.border,
+            systemNavigationBarDividerColor: VampColors.light.border,
           );
 
     return MaterialApp(
-      title: 'Chordi',
+      title: 'Vamp',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),

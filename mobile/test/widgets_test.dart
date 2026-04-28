@@ -1,12 +1,12 @@
-import 'package:chordi/models/app_settings.dart';
-import 'package:chordi/models/song_chart.dart';
-import 'package:chordi/music/chord_voicings.dart';
-import 'package:chordi/music/strumming_patterns.dart';
-import 'package:chordi/theme/app_theme.dart';
-import 'package:chordi/widgets/chord_inspector_sheet.dart';
-import 'package:chordi/widgets/chord_timeline_rail.dart';
-import 'package:chordi/widgets/fretboard_painter.dart';
-import 'package:chordi/widgets/telemetry_sheets.dart';
+import 'package:vamp/models/app_settings.dart';
+import 'package:vamp/models/song_chart.dart';
+import 'package:vamp/music/chord_voicings.dart';
+import 'package:vamp/music/strumming_patterns.dart';
+import 'package:vamp/theme/app_theme.dart';
+import 'package:vamp/widgets/chord_inspector_sheet.dart';
+import 'package:vamp/widgets/chord_timeline_rail.dart';
+import 'package:vamp/widgets/fretboard_painter.dart';
+import 'package:vamp/widgets/telemetry_sheets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -179,31 +179,31 @@ void main() {
       (tester) async {
     final p1 = FretboardPainter(
       voicing: guitarOpen,
-      colors: ChordiColors.dark,
+      colors: VampColors.dark,
       leftHanded: false,
       showFingerNumbers: true,
     );
     final pSame = FretboardPainter(
       voicing: guitarOpen,
-      colors: ChordiColors.dark,
+      colors: VampColors.dark,
       leftHanded: false,
       showFingerNumbers: true,
     );
     final pMirrored = FretboardPainter(
       voicing: guitarOpen,
-      colors: ChordiColors.dark,
+      colors: VampColors.dark,
       leftHanded: true,
       showFingerNumbers: true,
     );
     final pLight = FretboardPainter(
       voicing: guitarOpen,
-      colors: ChordiColors.light,
+      colors: VampColors.light,
       leftHanded: false,
       showFingerNumbers: true,
     );
     final pNoNums = FretboardPainter(
       voicing: guitarOpen,
-      colors: ChordiColors.dark,
+      colors: VampColors.dark,
       leftHanded: false,
       showFingerNumbers: false,
     );

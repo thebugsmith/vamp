@@ -13,8 +13,8 @@ import '../music/chord_voicings.dart';
 
 /// Audio playback engine with 60fps interpolated position updates, A-B looping,
 /// pitch-preserving tempo control and synthesized chord voicing previews.
-class ChordiAudioController {
-  ChordiAudioController()
+class VampAudioController {
+  VampAudioController()
       : _songPlayer = AudioPlayer(),
         _previewPlayer = AudioPlayer() {
     _bindStreams();
@@ -293,7 +293,7 @@ class ChordiAudioController {
       final tempDir = await getTemporaryDirectory();
       _previewCounter += 1;
       final file = File(
-        p.join(tempDir.path, 'chordi_preview_$_previewCounter.wav'),
+        p.join(tempDir.path, 'vamp_preview_$_previewCounter.wav'),
       );
       await file.writeAsBytes(wavBytes, flush: true);
 

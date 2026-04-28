@@ -869,7 +869,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ChordiColors.of(context);
+    final colors = VampColors.of(context);
     final baseUrl =
         ref.watch(appSettingsProvider.select((s) => s.laptopBaseUrl));
     final healthAsync = ref.watch(serverHealthProvider);
@@ -955,7 +955,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   }
 
   Widget _buildConnectionCard({
-    required ChordiColors colors,
+    required VampColors colors,
     required String? baseUrl,
     required bool hasUrl,
     required bool reachable,
@@ -1003,7 +1003,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               const SizedBox(width: 8),
               Text(
                 statusLabel,
-                style: chordiMonoStyle(
+                style: vampMonoStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
                   color: colors.ink,
@@ -1016,7 +1016,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                     '· ${health.songsCount} songs · ${health.queueSize} queued',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: chordiMonoStyle(
+                    style: vampMonoStyle(
                       fontSize: 11.5,
                       color: colors.muted,
                     ),
@@ -1028,7 +1028,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           const SizedBox(height: 6),
           Text(
             hasUrl ? baseUrl! : 'No server URL set',
-            style: chordiMonoStyle(
+            style: vampMonoStyle(
               fontSize: 12,
               color: hasUrl ? colors.muted : colors.inactiveLyrics,
             ),
@@ -1077,7 +1077,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                     controller: _serverUrlController,
                     keyboardType: TextInputType.url,
                     autocorrect: false,
-                    style: chordiMonoStyle(fontSize: 12.5, color: colors.ink),
+                    style: vampMonoStyle(fontSize: 12.5, color: colors.ink),
                     decoration: InputDecoration(
                       hintText: 'http://192.168.1.10:8765',
                       fillColor: colors.canvas,
@@ -1113,7 +1113,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                   ),
                   label: Text(
                     '${server.name} · ${server.host}:${server.port}',
-                    style: chordiMonoStyle(
+                    style: vampMonoStyle(
                       fontSize: 11.5,
                       color: selected ? colors.accent : colors.ink,
                     ),
@@ -1141,7 +1141,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   }
 
   Widget _buildAnalyzeCard({
-    required ChordiColors colors,
+    required VampColors colors,
     required bool hasUrl,
     required bool canAnalyze,
   }) {
@@ -1232,7 +1232,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               enabled: !_jobActive,
               keyboardType: TextInputType.url,
               autocorrect: false,
-              style: chordiMonoStyle(fontSize: 12.5, color: colors.ink),
+              style: vampMonoStyle(fontSize: 12.5, color: colors.ink),
               onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
                 labelText: 'Track URL',
@@ -1367,7 +1367,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     );
   }
 
-  Widget _buildProgressPanel(ChordiColors colors) {
+  Widget _buildProgressPanel(VampColors colors) {
     if (_jobError != null && !_jobActive) {
       return Container(
         padding: const EdgeInsets.all(12),
@@ -1431,7 +1431,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                 children: [
                   Text(
                     'Ready in ChordBook',
-                    style: chordiMonoStyle(
+                    style: vampMonoStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
                       color: const Color(0xFF22C55E),
@@ -1486,7 +1486,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                 ),
                 child: Text(
                   _jobStageLabel.isEmpty ? 'Working' : _jobStageLabel,
-                  style: chordiMonoStyle(
+                  style: vampMonoStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
                     color: colors.accent,
@@ -1496,7 +1496,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               const Spacer(),
               Text(
                 '$pct%',
-                style: chordiMonoStyle(
+                style: vampMonoStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,
                   color: colors.ink,
@@ -1543,7 +1543,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   }
 
   Widget _buildSyncCard({
-    required ChordiColors colors,
+    required VampColors colors,
     required bool hasUrl,
     required bool reachable,
     required List<LibrarySong> localSongs,
@@ -1571,7 +1571,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   }
 
   Widget _buildSyncContent({
-    required ChordiColors colors,
+    required VampColors colors,
     required bool hasUrl,
     required bool reachable,
     required List<LibrarySong> localSongs,
@@ -1666,7 +1666,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                         const SizedBox(height: 2),
                         Text(
                           pendingSubtitle,
-                          style: chordiMonoStyle(
+                          style: vampMonoStyle(
                             fontSize: 11,
                             color: pendingParts.isNotEmpty
                                 ? colors.accent
@@ -1714,7 +1714,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                   'Syncing $currentIndex of $_batchTotal · $_batchCurrentTitle · $_batchCurrentPct%',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: chordiMonoStyle(
+                  style: vampMonoStyle(
                     fontSize: 11,
                     color: colors.muted,
                   ),
@@ -1779,7 +1779,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                             const SizedBox(height: 4),
                             Text(
                               metaParts.join(' · '),
-                              style: chordiMonoStyle(
+                              style: vampMonoStyle(
                                 fontSize: 11,
                                 color: colors.muted,
                               ),
@@ -1811,7 +1811,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                               progress != null
                                   ? '${(progress * 100).round()}%'
                                   : '...',
-                              style: chordiMonoStyle(
+                              style: vampMonoStyle(
                                 fontSize: 11.5,
                                 color: colors.muted,
                               ),
@@ -1909,7 +1909,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                                 const SizedBox(width: 4),
                                 Text(
                                   'On device',
-                                  style: chordiMonoStyle(
+                                  style: vampMonoStyle(
                                     fontSize: 10.5,
                                     fontWeight: FontWeight.w700,
                                     color: const Color(0xFF22C55E),
@@ -1943,7 +1943,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     );
   }
 
-  ButtonStyle _primaryButtonStyle(ChordiColors colors) {
+  ButtonStyle _primaryButtonStyle(VampColors colors) {
     return FilledButton.styleFrom(
       backgroundColor: colors.accent,
       foregroundColor: colors.onAccent,
@@ -1955,7 +1955,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     );
   }
 
-  ButtonStyle _outlinedButtonStyle(ChordiColors colors) {
+  ButtonStyle _outlinedButtonStyle(VampColors colors) {
     return OutlinedButton.styleFrom(
       foregroundColor: colors.ink,
       backgroundColor: colors.canvas,
@@ -1977,7 +1977,7 @@ class _CardShell extends StatelessWidget {
     this.trailing,
   });
 
-  final ChordiColors colors;
+  final VampColors colors;
   final String title;
   final Widget child;
   final Widget? trailing;
@@ -2026,7 +2026,7 @@ class _SegmentButton extends StatelessWidget {
     required this.onTap,
   });
 
-  final ChordiColors colors;
+  final VampColors colors;
   final String label;
   final bool selected;
   final VoidCallback onTap;
@@ -2066,7 +2066,7 @@ class _SelectedFilePill extends StatelessWidget {
     required this.onClear,
   });
 
-  final ChordiColors colors;
+  final VampColors colors;
   final IconData icon;
   final String label;
   final VoidCallback? onClear;
@@ -2089,7 +2089,7 @@ class _SelectedFilePill extends StatelessWidget {
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: chordiMonoStyle(fontSize: 12, color: colors.ink),
+              style: vampMonoStyle(fontSize: 12, color: colors.ink),
             ),
           ),
           IconButton(
@@ -2112,7 +2112,7 @@ class _LanguageChip extends StatelessWidget {
     required this.onSelected,
   });
 
-  final ChordiColors colors;
+  final VampColors colors;
   final String label;
   final bool selected;
   final VoidCallback? onSelected;

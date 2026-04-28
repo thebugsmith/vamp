@@ -7,7 +7,7 @@ import '../services/laptop_api_service.dart';
 import '../state/providers.dart';
 import '../theme/app_theme.dart';
 
-/// Opens Chordi's settings modal bottom sheet.
+/// Opens Vamp's settings modal bottom sheet.
 Future<void> showSettingsSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
@@ -167,7 +167,7 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ChordiColors.of(context);
+    final colors = VampColors.of(context);
     final settings = ref.watch(appSettingsProvider);
     final healthAsync = ref.watch(serverHealthProvider);
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
@@ -304,7 +304,7 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                                     settings.customFolderPath == null
                                         ? 'DEFAULT'
                                         : 'CUSTOM',
-                                    style: chordiMonoStyle(
+                                    style: vampMonoStyle(
                                       fontSize: 10,
                                       fontWeight: FontWeight.w700,
                                       color: colors.muted,
@@ -331,7 +331,7 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                                 _resolvingFolder
                                     ? 'Resolving folder path...'
                                     : (_resolvedFolderPath ?? 'Default folder'),
-                                style: chordiMonoStyle(
+                                style: vampMonoStyle(
                                   fontSize: 11.5,
                                   color: colors.ink,
                                 ),
@@ -392,7 +392,7 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                               controller: _urlController,
                               keyboardType: TextInputType.url,
                               autocorrect: false,
-                              style: chordiMonoStyle(
+                              style: vampMonoStyle(
                                 fontSize: 13,
                                 color: colors.ink,
                               ),
@@ -470,7 +470,7 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                                     ),
                                     label: Text(
                                       '${server.name} · ${server.host}:${server.port}',
-                                      style: chordiMonoStyle(
+                                      style: vampMonoStyle(
                                         fontSize: 11.5,
                                         color: selected
                                             ? colors.accent
@@ -713,7 +713,7 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                                             _formatLatency(
                                               settings.defaultLatencyMs,
                                             ),
-                                            style: chordiMonoStyle(
+                                            style: vampMonoStyle(
                                               fontSize: 13,
                                               fontWeight: FontWeight.w700,
                                               color:
@@ -757,7 +757,7 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                                                     .setDefaultLatencyMs(0),
                                         child: Text(
                                           '0ms',
-                                          style: chordiMonoStyle(
+                                          style: vampMonoStyle(
                                             fontSize: 12,
                                             fontWeight: FontWeight.w600,
                                           ),
@@ -792,7 +792,7 @@ class _SectionLabel extends StatelessWidget {
   const _SectionLabel(this.text, {required this.colors});
 
   final String text;
-  final ChordiColors colors;
+  final VampColors colors;
 
   @override
   Widget build(BuildContext context) {
@@ -800,7 +800,7 @@ class _SectionLabel extends StatelessWidget {
       padding: const EdgeInsets.only(left: 2),
       child: Text(
         text,
-        style: chordiMonoStyle(
+        style: vampMonoStyle(
           fontSize: 11,
           fontWeight: FontWeight.w700,
           color: colors.muted,
@@ -818,7 +818,7 @@ class _SettingsCard extends StatelessWidget {
     this.padding,
   });
 
-  final ChordiColors colors;
+  final VampColors colors;
   final Widget child;
   final EdgeInsetsGeometry? padding;
 
@@ -845,7 +845,7 @@ class _ActionButton extends StatelessWidget {
     this.primary = false,
   });
 
-  final ChordiColors colors;
+  final VampColors colors;
   final IconData icon;
   final String label;
   final VoidCallback? onPressed;
@@ -902,7 +902,7 @@ class _StepButton extends StatelessWidget {
     required this.onPressed,
   });
 
-  final ChordiColors colors;
+  final VampColors colors;
   final String label;
   final VoidCallback? onPressed;
 
@@ -922,7 +922,7 @@ class _StepButton extends StatelessWidget {
       ),
       child: Text(
         label,
-        style: chordiMonoStyle(fontSize: 12, fontWeight: FontWeight.w600),
+        style: vampMonoStyle(fontSize: 12, fontWeight: FontWeight.w600),
       ),
     );
   }
@@ -935,7 +935,7 @@ class _InstrumentToggle extends StatelessWidget {
     required this.onChanged,
   });
 
-  final ChordiColors colors;
+  final VampColors colors;
   final InstrumentType selected;
   final ValueChanged<InstrumentType> onChanged;
 
@@ -984,7 +984,7 @@ class _ServerStatusRow extends StatelessWidget {
     required this.healthAsync,
   });
 
-  final ChordiColors colors;
+  final VampColors colors;
   final String? configuredUrl;
   final AsyncValue<ServerHealth> healthAsync;
 
@@ -1029,7 +1029,7 @@ class _ServerStatusRow extends StatelessWidget {
         Expanded(
           child: Text(
             text,
-            style: chordiMonoStyle(fontSize: 11.5, color: colors.muted),
+            style: vampMonoStyle(fontSize: 11.5, color: colors.muted),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),

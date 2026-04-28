@@ -95,7 +95,7 @@ class StrummingOverlayBar extends StatelessWidget {
     return (frac * stepCount).floor().clamp(0, stepCount - 1);
   }
 
-  Widget _buildStepGrid(ChordiColors colors, int activeStep) {
+  Widget _buildStepGrid(VampColors colors, int activeStep) {
     final steps = pattern.steps;
     return Row(
       mainAxisSize: MainAxisSize.max,
@@ -139,7 +139,7 @@ class StrummingOverlayBar extends StatelessWidget {
             ),
             child: Text(
               token,
-              style: chordiMonoStyle(
+              style: vampMonoStyle(
                 fontSize: compact ? 10.5 : 11.5,
                 fontWeight: (isActive || isAccent)
                     ? FontWeight.w700
@@ -156,7 +156,7 @@ class StrummingOverlayBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ChordiColors.of(context);
+    final colors = VampColors.of(context);
     final radius = BorderRadius.circular(10);
     final listenable = effectiveTimeListenable;
 
@@ -198,7 +198,7 @@ class StrummingOverlayBar extends StatelessWidget {
                     ),
                     child: Text(
                       pattern.timeSignature,
-                      style: chordiMonoStyle(
+                      style: vampMonoStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w600,
                         color: colors.muted,
@@ -261,7 +261,7 @@ Future<T?> _showHardwareSheet<T>(
   BuildContext context, {
   required Widget Function(BuildContext sheetContext) builder,
 }) {
-  final colors = ChordiColors.of(context);
+  final colors = VampColors.of(context);
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
@@ -290,7 +290,7 @@ class _SheetScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ChordiColors.of(context);
+    final colors = VampColors.of(context);
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     return SafeArea(
       top: false,
@@ -366,7 +366,7 @@ class _StepperTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ChordiColors.of(context);
+    final colors = VampColors.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
@@ -406,7 +406,7 @@ class _StepperTile extends StatelessWidget {
               valueText,
               maxLines: 1,
               textAlign: TextAlign.center,
-              style: chordiMonoStyle(
+              style: vampMonoStyle(
                 fontSize: 15,
                 fontWeight: FontWeight.w700,
                 color: colors.ink,
@@ -433,7 +433,7 @@ class _HardwareStepButton extends StatelessWidget {
 
   final IconData icon;
   final VoidCallback? onPressed;
-  final ChordiColors colors;
+  final VampColors colors;
 
   @override
   Widget build(BuildContext context) {
@@ -521,7 +521,7 @@ class _CapoTransposeSheetState extends State<_CapoTransposeSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ChordiColors.of(context);
+    final colors = VampColors.of(context);
     final soundingKey = transposeKeyLabel(widget.originalKey, _transpose);
     final shapesKey = transposeKeyLabel(widget.originalKey, _transpose - _capo);
     final isModified = _capo != 0 || _transpose != 0;
@@ -568,7 +568,7 @@ class _CapoTransposeSheetState extends State<_CapoTransposeSheet> {
                       ),
                       child: Text(
                         'Suggested: Fret ${widget.suggestedCapo}',
-                        style: chordiMonoStyle(
+                        style: vampMonoStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w600,
                           color: _capo == widget.suggestedCapo
@@ -610,7 +610,7 @@ class _CapoTransposeSheetState extends State<_CapoTransposeSheet> {
                     const SizedBox(height: 2),
                     Text(
                       soundingKey,
-                      style: chordiMonoStyle(
+                      style: vampMonoStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
                         color: colors.ink,
@@ -629,7 +629,7 @@ class _CapoTransposeSheetState extends State<_CapoTransposeSheet> {
                       const SizedBox(height: 2),
                       Text(
                         shapesKey,
-                        style: chordiMonoStyle(
+                        style: vampMonoStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
                           color: colors.accent,
@@ -709,7 +709,7 @@ class _SpeedSheetState extends State<_SpeedSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ChordiColors.of(context);
+    final colors = VampColors.of(context);
     return _SheetScaffold(
       title: 'Playback Speed',
       subtitle: 'Pitch locked',
@@ -722,7 +722,7 @@ class _SpeedSheetState extends State<_SpeedSheet> {
         ),
         child: Text(
           '${_speed.toStringAsFixed(2)}x',
-          style: chordiMonoStyle(
+          style: vampMonoStyle(
             fontSize: 14,
             fontWeight: FontWeight.w700,
             color: colors.accent,
@@ -757,7 +757,7 @@ class _SpeedSheetState extends State<_SpeedSheet> {
                     ),
                     child: Text(
                       '${preset.toStringAsFixed(2)}x',
-                      style: chordiMonoStyle(
+                      style: vampMonoStyle(
                         fontSize: 11.5,
                         fontWeight:
                             selected ? FontWeight.w700 : FontWeight.w500,
@@ -793,7 +793,7 @@ class _SpeedSheetState extends State<_SpeedSheet> {
               children: [
                 Text(
                   '0.50x',
-                  style: chordiMonoStyle(fontSize: 11, color: colors.muted),
+                  style: vampMonoStyle(fontSize: 11, color: colors.muted),
                 ),
                 Row(
                   children: [
@@ -811,7 +811,7 @@ class _SpeedSheetState extends State<_SpeedSheet> {
                 ),
                 Text(
                   '1.50x',
-                  style: chordiMonoStyle(fontSize: 11, color: colors.muted),
+                  style: vampMonoStyle(fontSize: 11, color: colors.muted),
                 ),
               ],
             ),
@@ -852,7 +852,7 @@ Future<void> showStrummingSheet(
   return _showHardwareSheet<void>(
     context,
     builder: (sheetContext) {
-      final colors = ChordiColors.of(sheetContext);
+      final colors = VampColors.of(sheetContext);
       final maxListHeight = MediaQuery.sizeOf(sheetContext).height * 0.62;
       return _SheetScaffold(
         title: 'Strumming Patterns',
@@ -920,7 +920,7 @@ Future<void> showStrummingSheet(
                             ),
                             Text(
                               '${pattern.bpmMin.round()}-${pattern.bpmMax.round()} BPM',
-                              style: chordiMonoStyle(
+                              style: vampMonoStyle(
                                 fontSize: 10.5,
                                 color: colors.muted,
                               ),
@@ -959,7 +959,7 @@ Future<void> showStrummingSheet(
                                 ),
                                 child: Text(
                                   step,
-                                  style: chordiMonoStyle(
+                                  style: vampMonoStyle(
                                     fontSize: 11,
                                     fontWeight: isAccent
                                         ? FontWeight.w700
@@ -1006,7 +1006,7 @@ Future<void> showKeySectionsSheet(
   return _showHardwareSheet<void>(
     context,
     builder: (sheetContext) {
-      final colors = ChordiColors.of(sheetContext);
+      final colors = VampColors.of(sheetContext);
       final maxListHeight = MediaQuery.sizeOf(sheetContext).height * 0.55;
       return _SheetScaffold(
         title: 'Key Sections',
@@ -1024,7 +1024,7 @@ Future<void> showKeySectionsSheet(
                 ),
                 child: Text(
                   'Single key chart',
-                  style: chordiMonoStyle(fontSize: 13, color: colors.muted),
+                  style: vampMonoStyle(fontSize: 13, color: colors.muted),
                 ),
               )
             : ConstrainedBox(
@@ -1074,7 +1074,7 @@ Future<void> showKeySectionsSheet(
                                 ),
                                 child: Text(
                                   '${index + 1}',
-                                  style: chordiMonoStyle(
+                                  style: vampMonoStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w700,
                                     color: colors.muted,
@@ -1088,7 +1088,7 @@ Future<void> showKeySectionsSheet(
                                   children: [
                                     Text(
                                       shiftedKey,
-                                      style: chordiMonoStyle(
+                                      style: vampMonoStyle(
                                         fontSize: 15,
                                         fontWeight: FontWeight.w700,
                                         color: colors.ink,
@@ -1099,7 +1099,7 @@ Future<void> showKeySectionsSheet(
                                       totalShift != 0
                                           ? '$timeRange | orig ${section.key}'
                                           : timeRange,
-                                      style: chordiMonoStyle(
+                                      style: vampMonoStyle(
                                         fontSize: 11,
                                         color: colors.muted,
                                       ),
@@ -1214,7 +1214,7 @@ class _ChordFixerSheetState extends State<_ChordFixerSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ChordiColors.of(context);
+    final colors = VampColors.of(context);
     final previewDisplay = formatChord(
       _selectedHarte,
       useFlats: _root.contains('b'),
@@ -1238,7 +1238,7 @@ class _ChordFixerSheetState extends State<_ChordFixerSheet> {
         ),
         child: Text(
           previewDisplay,
-          style: chordiMonoStyle(
+          style: vampMonoStyle(
             fontSize: 15,
             fontWeight: FontWeight.w700,
             color: colors.accent,
@@ -1383,7 +1383,7 @@ class _ChoiceChipBox extends StatelessWidget {
 
   final String label;
   final bool selected;
-  final ChordiColors colors;
+  final VampColors colors;
   final double minWidth;
   final VoidCallback onTap;
 
@@ -1409,7 +1409,7 @@ class _ChoiceChipBox extends StatelessWidget {
           child: Text(
             label,
             textAlign: TextAlign.center,
-            style: chordiMonoStyle(
+            style: vampMonoStyle(
               fontSize: 12,
               fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
               color: selected ? colors.accent : colors.ink,
@@ -1534,7 +1534,7 @@ class _PlayerOptionsSheetState extends State<_PlayerOptionsSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ChordiColors.of(context);
+    final colors = VampColors.of(context);
     final maxHeight = MediaQuery.sizeOf(context).height * 0.62;
     final latencyLabel = _latencyMs > 0 ? '+${_latencyMs}ms' : '${_latencyMs}ms';
 
@@ -1576,7 +1576,7 @@ class _PlayerOptionsSheetState extends State<_PlayerOptionsSheet> {
                         ),
                         Text(
                           latencyLabel,
-                          style: chordiMonoStyle(
+                          style: vampMonoStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w700,
                             color:
@@ -1783,7 +1783,7 @@ class _LatencyButton extends StatelessWidget {
   });
 
   final String label;
-  final ChordiColors colors;
+  final VampColors colors;
   final VoidCallback onTap;
   final bool highlighted;
 
@@ -1803,7 +1803,7 @@ class _LatencyButton extends StatelessWidget {
       ),
       child: Text(
         label,
-        style: chordiMonoStyle(
+        style: vampMonoStyle(
           fontSize: 10.5,
           fontWeight: highlighted ? FontWeight.w700 : FontWeight.w500,
           color: highlighted ? colors.accent : colors.ink,
@@ -1825,7 +1825,7 @@ class _OptionSwitchRow extends StatelessWidget {
   final String title;
   final String subtitle;
   final bool value;
-  final ChordiColors colors;
+  final VampColors colors;
   final ValueChanged<bool> onChanged;
 
   @override
@@ -1876,7 +1876,7 @@ class _MicroTag extends StatelessWidget {
   });
 
   final String label;
-  final ChordiColors colors;
+  final VampColors colors;
   final bool accent;
 
   @override
@@ -1893,7 +1893,7 @@ class _MicroTag extends StatelessWidget {
       ),
       child: Text(
         label,
-        style: chordiMonoStyle(
+        style: vampMonoStyle(
           fontSize: 10,
           fontWeight: FontWeight.w600,
           color: accent ? colors.accent : colors.muted,

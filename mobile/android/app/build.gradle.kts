@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "site.thebugsmith.chordi"
+    namespace = "site.thebugsmith.vamp"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
@@ -15,7 +15,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "site.thebugsmith.chordi"
+        applicationId = "site.thebugsmith.vamp"
         minSdk = flutter.minSdkVersion
         targetSdk = 36
         versionCode = flutter.versionCode

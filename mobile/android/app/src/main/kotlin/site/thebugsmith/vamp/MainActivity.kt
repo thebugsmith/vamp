@@ -1,4 +1,4 @@
-package site.thebugsmith.chordi
+package site.thebugsmith.vamp
 
 import io.flutter.embedding.android.FlutterActivity
 

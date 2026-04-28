@@ -3,9 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:chordi/models/song_overrides.dart';
-import 'package:chordi/services/laptop_api_service.dart';
-import 'package:chordi/services/local_library_service.dart';
+import 'package:vamp/models/song_overrides.dart';
+import 'package:vamp/services/laptop_api_service.dart';
+import 'package:vamp/services/local_library_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -15,7 +15,7 @@ void main() {
     late LocalLibraryService service;
 
     setUp(() async {
-      tempRoot = await Directory.systemTemp.createTemp('chordi_lib_test_');
+      tempRoot = await Directory.systemTemp.createTemp('vamp_lib_test_');
       service = const LocalLibraryService();
     });
 

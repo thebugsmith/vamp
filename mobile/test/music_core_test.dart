@@ -2,13 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:chordi/audio/chord_synth.dart';
-import 'package:chordi/models/app_settings.dart';
-import 'package:chordi/models/song_chart.dart';
-import 'package:chordi/models/song_overrides.dart';
-import 'package:chordi/music/chord_parser.dart';
-import 'package:chordi/music/chord_voicings.dart';
-import 'package:chordi/music/strumming_patterns.dart';
+import 'package:vamp/audio/chord_synth.dart';
+import 'package:vamp/models/app_settings.dart';
+import 'package:vamp/models/song_chart.dart';
+import 'package:vamp/models/song_overrides.dart';
+import 'package:vamp/music/chord_parser.dart';
+import 'package:vamp/music/chord_voicings.dart';
+import 'package:vamp/music/strumming_patterns.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Set<int> _expectedPitchClasses(int rootPc, String quality) {
@@ -172,7 +172,7 @@ void main() {
 
     test('parses real fixture file if present in repository', () {
       final file = File(
-        '/home/cookie/aaa/apushtogh/chordi/outputs/Gigi Perez - Sailor Song/song.json',
+        '/home/cookie/aaa/apushtogh/vamp/outputs/Gigi Perez - Sailor Song/song.json',
       );
       if (!file.existsSync()) return;
 

@@ -32,7 +32,7 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ChordiColors.of(context);
+    final colors = VampColors.of(context);
 
     return Scaffold(
       backgroundColor: colors.canvas,
@@ -69,7 +69,7 @@ class _BottomDock extends StatelessWidget {
   });
 
   final int currentIndex;
-  final ChordiColors colors;
+  final VampColors colors;
   final ValueChanged<int> onSelect;
 
   @override
@@ -136,7 +136,7 @@ class _DockItem extends StatelessWidget {
   final IconData icon;
   final IconData activeIcon;
   final bool selected;
-  final ChordiColors colors;
+  final VampColors colors;
   final VoidCallback onTap;
 
   @override
@@ -181,7 +181,7 @@ class _UploadDockItem extends StatelessWidget {
   });
 
   final bool selected;
-  final ChordiColors colors;
+  final VampColors colors;
   final VoidCallback onTap;
 
   @override
