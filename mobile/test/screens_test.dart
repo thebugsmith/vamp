@@ -84,11 +84,13 @@ class _FakeLaptopApiService extends LaptopApiService {
     this.health = ServerHealth.unreachable,
     this.songs = const [],
     this.songJsonBySlug = const {},
+    this.discovered = const [],
   });
 
   final ServerHealth health;
   final List<RemoteSongSummary> songs;
   final Map<String, Map<String, dynamic>> songJsonBySlug;
+  final List<DiscoveredServer> discovered;
 
   @override
   Future<ServerHealth> checkHealth(String baseUrl) async => health;
@@ -119,8 +121,11 @@ class _FakeLaptopApiService extends LaptopApiService {
   @override
   Future<List<DiscoveredServer>> discoverServers({
     Duration timeout = const Duration(seconds: 4),
+    int port = LaptopApiService.defaultServerPort,
+    bool scanSubnet = true,
+    bool includeMdns = true,
   }) async =>
-      const [];
+      discovered;
 }
 
 Future<Widget> _buildTestApp({
@@ -379,6 +384,43 @@ void main() {
       await tester.tap(find.text('Audio File'));
       await tester.pumpAndSettle();
       expect(find.text('Choose audio'), findsOneWidget);
+    });
+
+    testWidgets('auto-discovers and connects to a server when no URL is set',
+        (tester) async {
+      final fakeLibrary = _FakeLocalLibraryService([]);
+      final fakeApi = _FakeLaptopApiService(
+        health: const ServerHealth(
+          reachable: true,
+          status: 'ok',
+          songsCount: 2,
+        ),
+        discovered: const [
+          DiscoveredServer(
+            name: 'Local server',
+            host: '127.0.0.1',
+            port: 8765,
+          ),
+        ],
+      );
+      final app = await _buildTestApp(
+        libraryService: fakeLibrary,
+        apiService: fakeApi,
+        home: UploadScreen(onOpenSong: (_) {}),
+      );
+
+      await tester.pumpWidget(app);
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+
+      expect(find.text('Online'), findsOneWidget);
+      expect(find.text('http://127.0.0.1:8765'), findsOneWidget);
+      expect(find.text('Local server · 127.0.0.1:8765'), findsOneWidget);
     });
 
     testWidgets(

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:bonsoir/bonsoir.dart';
 import 'package:dio/dio.dart';
@@ -216,6 +217,7 @@ class LaptopApiService {
   final Dio _dio;
 
   static const String mdnsServiceType = '_chordapi._tcp';
+  static const int defaultServerPort = 8765;
 
   /// Normalizes a server URL by prepending `http://` when missing and trimming
   /// trailing slashes.
@@ -495,49 +497,234 @@ class LaptopApiService {
     return _fetchOptionalBytes('$normalized/jobs/$encodedId/cover');
   }
 
-  /// Discovers `_chordapi._tcp` servers on the local network using mDNS.
+  /// Discovers Vamp servers on the local network.
   ///
-  /// Returns an empty list if discovery is unsupported on the current platform.
+  /// Uses mDNS (`_chordapi._tcp`) when the platform supports it, then probes
+  /// loopback, local interface addresses and private /24 subnets over HTTP as
+  /// a fallback. The direct fallback keeps discovery working when Avahi is not
+  /// running on Linux, when multicast is blocked on a hotspot, or when the app
+  /// and server are on the same machine. Returns early as soon as a server is
+  /// found so the same-device case connects immediately.
   Future<List<DiscoveredServer>> discoverServers({
     Duration timeout = const Duration(seconds: 4),
+    int port = defaultServerPort,
+    bool scanSubnet = true,
+    bool includeMdns = true,
   }) async {
     final found = <String, DiscoveredServer>{};
+    final done = Completer<void>();
+    var stopped = false;
     BonsoirDiscovery? discovery;
     StreamSubscription<BonsoirDiscoveryEvent>? subscription;
-    try {
-      discovery = BonsoirDiscovery(type: mdnsServiceType);
-      await discovery.ready;
-      subscription = discovery.eventStream?.listen((event) {
-        final service = event.service;
-        if (service == null) return;
-        if (event.type == BonsoirDiscoveryEventType.discoveryServiceFound) {
-          discovery?.serviceResolver.resolveService(service).catchError((_) {});
-        } else if (event.type ==
-                BonsoirDiscoveryEventType.discoveryServiceResolved &&
-            service is ResolvedBonsoirService) {
-          final host = service.host?.trim();
-          if (host == null || host.isEmpty) return;
-          final server = DiscoveredServer(
-            name: service.name,
-            host: host,
-            port: service.port,
-          );
-          found['${server.host}:${server.port}'] = server;
+
+    void addServer(DiscoveredServer server) {
+      if (stopped) return;
+      found.putIfAbsent('${server.host}:${server.port}', () => server);
+      if (!done.isCompleted) done.complete();
+    }
+
+    Future<void> runMdns() async {
+      if (!includeMdns) return;
+      try {
+        discovery = BonsoirDiscovery(type: mdnsServiceType);
+        await discovery!.ready;
+        if (stopped) {
+          try {
+            await discovery?.stop();
+          } catch (_) {}
+          return;
         }
-      });
-      await discovery.start();
-      await Future<void>.delayed(timeout);
-    } catch (_) {
-      // Missing mDNS permissions or unsupported desktop test environment.
-    } finally {
+        subscription = discovery!.eventStream?.listen((event) {
+          final service = event.service;
+          if (service == null) return;
+          if (event.type == BonsoirDiscoveryEventType.discoveryServiceFound) {
+            discovery?.serviceResolver.resolveService(service).catchError((_) {});
+          } else if (event.type ==
+                  BonsoirDiscoveryEventType.discoveryServiceResolved &&
+              service is ResolvedBonsoirService) {
+            final host = service.host?.trim();
+            if (host == null || host.isEmpty) return;
+            addServer(
+              DiscoveredServer(
+                name: service.name,
+                host: host,
+                port: service.port,
+              ),
+            );
+          }
+        });
+        await discovery!.start();
+      } catch (_) {
+        // Missing mDNS permissions, Avahi not running, or unsupported platform.
+      }
+    }
+
+    Future<void> runDirect() async {
       try {
-        await subscription?.cancel();
-      } catch (_) {}
-      try {
-        await discovery?.stop();
+        await _discoverDirect(
+          port: port,
+          timeout: timeout,
+          scanSubnet: scanSubnet,
+          isStopped: () => stopped,
+          onFound: addServer,
+        );
       } catch (_) {}
     }
-    return found.values.toList(growable: false);
+
+    final mdnsFuture = runMdns();
+    final directFuture = runDirect();
+    await Future.any<void>([
+      done.future,
+      Future<void>.delayed(timeout),
+    ]);
+    stopped = true;
+    try {
+      await subscription?.cancel();
+    } catch (_) {}
+    try {
+      await discovery?.stop();
+    } catch (_) {}
+    unawaited(mdnsFuture);
+    unawaited(directFuture);
+    final servers = found.values.toList(growable: false)
+      ..sort((a, b) {
+        final aLocal = a.host == '127.0.0.1' ? 0 : 1;
+        final bLocal = b.host == '127.0.0.1' ? 0 : 1;
+        if (aLocal != bLocal) return aLocal - bLocal;
+        return a.name.compareTo(b.name);
+      });
+    return servers;
+  }
+
+  Future<void> _discoverDirect({
+    required int port,
+    required Duration timeout,
+    required bool scanSubnet,
+    required bool Function() isStopped,
+    required void Function(DiscoveredServer) onFound,
+  }) async {
+    final interfaceHosts = <String>{};
+    final subnets = <String>{};
+    try {
+      final interfaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+        includeLoopback: false,
+      );
+      for (final interface in interfaces) {
+        for (final address in interface.addresses) {
+          final ip = address.address;
+          if (!_isPrivateIpv4(ip)) continue;
+          interfaceHosts.add(ip);
+          final prefix = _subnetPrefix24(ip);
+          if (prefix != null) subnets.add(prefix);
+        }
+      }
+    } catch (_) {}
+
+    final immediate = <String>{'127.0.0.1', ...interfaceHosts};
+    final immediateTimeout = timeout < const Duration(milliseconds: 600)
+        ? timeout
+        : const Duration(milliseconds: 600);
+    await _probeHosts(
+      immediate,
+      port: port,
+      connectTimeout: immediateTimeout,
+      isStopped: isStopped,
+      onFound: onFound,
+    );
+    if (!scanSubnet || isStopped()) return;
+
+    for (final prefix in subnets.take(2)) {
+      if (isStopped()) return;
+      final hosts = <String>[];
+      for (var i = 1; i <= 254; i++) {
+        final ip = '$prefix.$i';
+        if (!immediate.contains(ip)) hosts.add(ip);
+      }
+      await _probeHosts(
+        hosts,
+        port: port,
+        connectTimeout: const Duration(milliseconds: 350),
+        isStopped: isStopped,
+        onFound: onFound,
+        concurrency: 64,
+      );
+    }
+  }
+
+  Future<void> _probeHosts(
+    Iterable<String> hosts, {
+    required int port,
+    required Duration connectTimeout,
+    required bool Function() isStopped,
+    required void Function(DiscoveredServer) onFound,
+    int concurrency = 32,
+  }) async {
+    final queue = hosts.toList(growable: false);
+    if (queue.isEmpty) return;
+    var next = 0;
+    Future<void> worker() async {
+      while (!isStopped()) {
+        if (next >= queue.length) return;
+        final host = queue[next++];
+        if (await _isVampServer(host, port, connectTimeout)) {
+          final name = host == '127.0.0.1' ? 'Local server' : 'Vamp server';
+          onFound(DiscoveredServer(name: name, host: host, port: port));
+          return;
+        }
+      }
+    }
+
+    final workerCount = math.min(concurrency, queue.length);
+    await Future.wait(List.generate(workerCount, (_) => worker()));
+  }
+
+  Future<bool> _isVampServer(
+    String host,
+    int port,
+    Duration timeout,
+  ) async {
+    Socket? socket;
+    try {
+      socket = await Socket.connect(host, port, timeout: timeout);
+    } catch (_) {
+      return false;
+    } finally {
+      socket?.destroy();
+    }
+    try {
+      final response = await _dio.get<dynamic>(
+        'http://$host:$port/health',
+        options: Options(
+          sendTimeout: timeout,
+          receiveTimeout: timeout,
+        ),
+      );
+      final data = _asMap(response.data);
+      return data['status'] == 'ok' &&
+          (data.containsKey('songs_count') || data.containsKey('queue_size'));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static bool _isPrivateIpv4(String ip) {
+    final parts = ip.split('.');
+    if (parts.length != 4) return false;
+    final octets = parts.map(int.tryParse).toList(growable: false);
+    if (octets.any((o) => o == null || o < 0 || o > 255)) return false;
+    final a = octets[0]!;
+    final b = octets[1]!;
+    if (a == 10) return true;
+    if (a == 172 && b >= 16 && b <= 31) return true;
+    if (a == 192 && b == 168) return true;
+    return false;
+  }
+
+  static String? _subnetPrefix24(String ip) {
+    final parts = ip.split('.');
+    if (parts.length != 4) return null;
+    return '${parts[0]}.${parts[1]}.${parts[2]}';
   }
 
   Future<void> _downloadAtomic(

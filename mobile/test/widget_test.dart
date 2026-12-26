@@ -18,6 +18,17 @@ class _OfflineServerHealthNotifier extends ServerHealthNotifier {
   Future<ServerHealth> build() async => ServerHealth.unreachable;
 }
 
+class _EmptyDiscoveryApiService extends LaptopApiService {
+  @override
+  Future<List<DiscoveredServer>> discoverServers({
+    Duration timeout = const Duration(seconds: 4),
+    int port = LaptopApiService.defaultServerPort,
+    bool scanSubnet = true,
+    bool includeMdns = true,
+  }) async =>
+      const [];
+}
+
 void main() {
   testWidgets('VampApp mounts HomeShell and navigates all 3 dock tabs', (
     tester,
@@ -31,6 +42,9 @@ void main() {
           sharedPreferencesProvider.overrideWithValue(prefs),
           librarySongsProvider.overrideWith(_EmptyLibraryNotifier.new),
           serverHealthProvider.overrideWith(_OfflineServerHealthNotifier.new),
+          laptopApiServiceProvider.overrideWithValue(
+            _EmptyDiscoveryApiService(),
+          ),
         ],
         child: const VampApp(),
       ),

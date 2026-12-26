@@ -261,6 +261,37 @@ void main() {
       expect(events.last.isDone, isTrue);
     });
 
+    test('discoverServers finds a local server without mDNS', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(
+          '{"status":"ok","queue_size":0,"active_job":null,"songs_count":2}',
+        );
+        await request.response.close();
+      });
+      try {
+        final api = LaptopApiService();
+        final servers = await api.discoverServers(
+          timeout: const Duration(seconds: 1),
+          port: server.port,
+          scanSubnet: false,
+          includeMdns: false,
+        );
+        expect(
+          servers.any(
+            (s) =>
+                s.host == '127.0.0.1' &&
+                s.port == server.port &&
+                s.name == 'Local server',
+          ),
+          isTrue,
+        );
+      } finally {
+        await server.close(force: true);
+      }
+    });
+
     test('RemoteSongSummary parses album, version and updated_at', () {
       final summary = RemoteSongSummary.fromJson({
         'slug': 'Gigi Perez - Sailor Song',

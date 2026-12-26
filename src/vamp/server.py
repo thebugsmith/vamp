@@ -188,7 +188,7 @@ def _detect_lan_ip() -> str:
 
 
 class _ZeroconfAdvertiser:
-    """Optional mDNS advertiser for `_chordapi._tcp.local.`."""
+    """Optional async mDNS advertiser for `_chordapi._tcp.local.`."""
 
     def __init__(self, host: str, port: int) -> None:
         self._host = host
@@ -196,9 +196,10 @@ class _ZeroconfAdvertiser:
         self._zc: Any = None
         self._info: Any = None
 
-    def start(self) -> None:
+    async def start(self) -> None:
         try:
-            from zeroconf import ServiceInfo, Zeroconf  # type: ignore[import-not-found]
+            from zeroconf import ServiceInfo  # type: ignore[import-not-found]
+            from zeroconf.asyncio import AsyncZeroconf  # type: ignore[import-not-found]
         except ImportError:
             logger.info(
                 "zeroconf is not installed; skipping mDNS advertisement for _chordapi._tcp.local."
@@ -210,7 +211,7 @@ class _ZeroconfAdvertiser:
         service_type = "_chordapi._tcp.local."
         service_name = f"{hostname}.{service_type}"
         try:
-            self._info = ServiceInfo(
+            info = ServiceInfo(
                 service_type,
                 service_name,
                 addresses=[socket.inet_aton(ip)],
@@ -218,22 +219,32 @@ class _ZeroconfAdvertiser:
                 properties={"api": "vamp", "version": __version__},
                 server=f"{hostname}.local.",
             )
-            self._zc = Zeroconf()
-            self._zc.register_service(self._info)
-            logger.info("Advertising mDNS service %s at %s:%d", service_name, ip, self._port)
+            self._info = info
+            # Uvicorn runs an asyncio loop, so the sync Zeroconf API would
+            # block/raise EventLoopBlocked during startup. AsyncZeroconf
+            # registers on its own loop without blocking the server.
+            self._zc = AsyncZeroconf()
+            await self._zc.async_register_service(info, allow_name_change=True)
+            logger.info(
+                "Advertising mDNS service %s at %s:%d", info.name, ip, self._port
+            )
         except Exception as exc:  # noqa: BLE001
-            logger.warning("Failed to advertise mDNS service: %s", exc)
-            self.stop()
+            logger.warning(
+                "Failed to advertise mDNS service: %r", exc, exc_info=True
+            )
+            await self.stop()
 
-    def stop(self) -> None:
-        if self._zc is not None:
-            with contextlib.suppress(Exception):
-                if self._info is not None:
-                    self._zc.unregister_service(self._info)
-            with contextlib.suppress(Exception):
-                self._zc.close()
+    async def stop(self) -> None:
+        zc = self._zc
+        info = self._info
         self._zc = None
         self._info = None
+        if zc is not None:
+            with contextlib.suppress(Exception):
+                if info is not None:
+                    await zc.async_unregister_service(info)
+            with contextlib.suppress(Exception):
+                await zc.async_close()
 
 
 @dataclass
@@ -515,12 +526,12 @@ def create_app(
     async def lifespan(_app: Starlette):
         manager.start()
         if advertiser is not None:
-            advertiser.start()
+            await advertiser.start()
         try:
             yield
         finally:
             if advertiser is not None:
-                advertiser.stop()
+                await advertiser.stop()
             manager.stop()
 
     async def health(_request: Request) -> JSONResponse:

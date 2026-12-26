@@ -88,6 +88,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       final health = ref.read(serverHealthProvider).valueOrNull;
       if (health?.reachable == true && baseUrl != null && baseUrl.isNotEmpty) {
         _loadRemoteSongs(baseUrl);
+      } else if (baseUrl == null || baseUrl.trim().isEmpty) {
+        unawaited(_scanLan());
       }
     });
   }
@@ -103,6 +105,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   }
 
   Future<void> _scanLan() async {
+    if (_scanningLan) return;
     setState(() {
       _scanningLan = true;
       _lanScanDone = false;
@@ -115,6 +118,15 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       _lanScanDone = true;
       _discoveredServers = results;
     });
+    if (results.isEmpty) return;
+    final currentUrl = ref.read(appSettingsProvider).laptopBaseUrl;
+    final currentHealth = ref.read(serverHealthProvider).valueOrNull;
+    final shouldApply = currentUrl == null ||
+        currentUrl.trim().isEmpty ||
+        currentHealth?.reachable != true;
+    if (shouldApply) {
+      await _applyServerUrl(results.first.baseUrl);
+    }
   }
 
   Future<void> _applyServerUrl(String raw) async {
@@ -1131,7 +1143,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           ] else if (_lanScanDone && !_scanningLan) ...[
             const SizedBox(height: 8),
             Text(
-              'No _chordapi._tcp servers discovered.',
+              'No servers found on this network.',
               style: TextStyle(fontSize: 12, color: colors.muted),
             ),
           ],
