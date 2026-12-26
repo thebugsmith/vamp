@@ -13,7 +13,7 @@ import '../theme/app_theme.dart';
 
 enum _AnalyzeMode { audioFile, url }
 
-/// Upload audio/URLs for laptop analysis and sync completed songs to device.
+/// Upload audio/URLs for server analysis and sync completed songs to device.
 class UploadScreen extends ConsumerStatefulWidget {
   const UploadScreen({
     super.key,
@@ -58,7 +58,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   StreamSubscription<AnalysisProgressEvent>? _sseSub;
   bool _sseTerminalReceived = false;
 
-  // Remote laptop library state
+  // Remote server library state
   List<RemoteSongSummary> _remoteSongs = const [];
   bool _loadingRemoteSongs = false;
   String? _remoteSongsError;
@@ -340,7 +340,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     if (baseUrl == null || baseUrl.trim().isEmpty) {
       setState(() {
         _showInlineUrlEditor = true;
-        _jobError = 'Configure a laptop server URL first.';
+        _jobError = 'Configure a server URL first.';
       });
       return;
     }
@@ -363,8 +363,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       _jobStageLabel = isFile ? 'Uploading' : 'Downloading';
       _jobPct = 0;
       _jobMessage = isFile
-          ? 'Sending audio to laptop...'
-          : 'Submitting link to laptop...';
+          ? 'Sending audio to server...'
+          : 'Submitting link to server...';
       _jobError = null;
       _completedSong = null;
       _submittedLocalAudioPath = isFile ? _selectedAudioPath : null;
@@ -404,12 +404,12 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
       if (!mounted || cancelToken.isCancelled) return;
       setState(() {
-        _jobStageLabel = 'Queued on laptop';
+        _jobStageLabel = 'Queued on server';
         _jobPct = 0;
-        _jobMessage = 'Analysis started on laptop. Waiting for progress...';
+        _jobMessage = 'Analysis started on server. Waiting for progress...';
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Analysis started on laptop')),
+        const SnackBar(content: Text('Analysis started on server')),
       );
 
       final stream = api.watchJobEvents(
@@ -481,7 +481,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     if (!mounted || cancelToken.isCancelled || !_jobActive) return;
     final api = ref.read(laptopApiServiceProvider);
     setState(() {
-      _jobStageLabel = 'Waiting for laptop';
+      _jobStageLabel = 'Waiting for server';
       _jobMessage = 'Progress stream interrupted. Checking job status...';
     });
 
@@ -499,7 +499,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           setState(() {
             _jobActive = false;
             _jobStageLabel = 'Error';
-            _jobError = 'Job was not found on the laptop server.';
+            _jobError = 'Job was not found on the server.';
           });
           return;
         }
@@ -510,7 +510,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       await Future<void>.delayed(const Duration(seconds: 3));
       if (!mounted || cancelToken.isCancelled || !_jobActive) return;
       setState(() {
-        _jobMessage = 'Job still running on laptop. Checking status...';
+        _jobMessage = 'Job still running on server. Checking status...';
       });
     }
 
@@ -519,7 +519,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       _jobActive = false;
       _jobStageLabel = 'Error';
       _jobError =
-          'Lost connection to laptop job. It may still be running on the laptop.';
+          'Lost connection to server job. It may still be running on the server.';
     });
   }
 
@@ -980,7 +980,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
     return _CardShell(
       colors: colors,
-      title: '1. Laptop Server',
+      title: '1. Analysis Server',
       trailing: IconButton(
         tooltip: 'Refresh server status',
         onPressed: _refreshConnection,
@@ -1348,7 +1348,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
               ),
               label: Text(
                 _mode == _AnalyzeMode.audioFile
-                    ? 'Analyze on Laptop'
+                    ? 'Analyze on Server'
                     : 'Analyze URL',
                 style: const TextStyle(
                   fontSize: 14,
@@ -1552,9 +1552,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
     return _CardShell(
       colors: colors,
-      title: '3. Sync from Laptop Library',
+      title: '3. Sync from Server Library',
       trailing: IconButton(
-        tooltip: 'Reload laptop songs',
+        tooltip: 'Reload server songs',
         onPressed: (hasUrl && reachable && !_loadingRemoteSongs)
             ? () => _loadRemoteSongs(baseUrl!)
             : null,
@@ -1578,7 +1578,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   }) {
     if (!hasUrl || !reachable) {
       return Text(
-        'Connect to your laptop server to browse and download songs.',
+        'Connect to your server to browse and download songs.',
         style: TextStyle(fontSize: 13, color: colors.muted),
       );
     }
@@ -1597,14 +1597,14 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
     if (_remoteSongsError != null && _remoteSongs.isEmpty) {
       return Text(
-        'Could not load laptop songs: $_remoteSongsError',
+        'Could not load server songs: $_remoteSongsError',
         style: TextStyle(fontSize: 12.5, color: colors.muted),
       );
     }
 
     if (_remoteSongs.isEmpty) {
       return Text(
-        'No analyzed songs on laptop yet.',
+        'No analyzed songs on server yet.',
         style: TextStyle(fontSize: 13, color: colors.muted),
       );
     }
@@ -1656,7 +1656,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '${_remoteSongs.length} on laptop',
+                          '${_remoteSongs.length} on server',
                           style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w700,

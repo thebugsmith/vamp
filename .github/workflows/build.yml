@@ -1,0 +1,87 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Build release APK
+        working-directory: mobile
+        run: |
+          flutter pub get
+          flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vamp-android-apk
+          path: mobile/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
+  linux:
+    name: Linux desktop
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang cmake ninja-build pkg-config build-essential \
+            libgtk-3-dev liblzma-dev libmpv-dev libasound2-dev libpulse-dev
+      - name: Build Linux release bundle
+        working-directory: mobile
+        run: |
+          flutter pub get
+          flutter build linux --release
+      - name: Package Linux bundle
+        run: |
+          tar -czf vamp-linux-x64.tar.gz -C mobile/build/linux/x64/release/bundle .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vamp-linux-x64
+          path: vamp-linux-x64.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [android, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Create release and upload builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p dist
+          cp artifacts/vamp-android-apk/app-release.apk "dist/vamp-android-${GITHUB_REF_NAME}.apk"
+          cp artifacts/vamp-linux-x64/vamp-linux-x64.tar.gz "dist/vamp-linux-x64-${GITHUB_REF_NAME}.tar.gz"
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --title "Vamp ${GITHUB_REF_NAME}" \
+            --generate-notes

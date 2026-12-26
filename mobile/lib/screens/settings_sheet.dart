@@ -380,7 +380,7 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                         ),
                       ),
                       const SizedBox(height: 20),
-                      _SectionLabel('LAPTOP ANALYSIS SERVER', colors: colors),
+                      _SectionLabel('ANALYSIS SERVER', colors: colors),
                       const SizedBox(height: 8),
                       _SettingsCard(
                         colors: colors,

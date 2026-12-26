@@ -76,8 +76,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     if (!mounted) return;
     final health = ref.read(serverHealthProvider).valueOrNull;
     final message = (health != null && health.reachable)
-        ? 'Laptop server online · ${health.songsCount} songs'
-        : 'Laptop server offline';
+        ? 'Server online · ${health.songsCount} songs'
+        : 'Server offline';
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
@@ -497,7 +497,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                 icon: Icons.library_music_outlined,
                                 title: 'No songs in ChordBook yet',
                                 subtitle:
-                                    'Pick a folder with song bundles or send a track from your laptop.',
+                                    'Pick a folder with song bundles or send a track to your server.',
                                 actions: [
                                   FilledButton.icon(
                                     onPressed: _pickFolder,

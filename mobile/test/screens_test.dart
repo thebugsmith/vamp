@@ -349,16 +349,16 @@ void main() {
       expect(find.text('Upload & Sync'), findsOneWidget);
       expect(find.text('Not configured'), findsOneWidget);
       expect(find.text('Choose audio'), findsOneWidget);
-      expect(find.text('Analyze on Laptop'), findsOneWidget);
+      expect(find.text('Analyze on Server'), findsOneWidget);
 
       final listScrollable = find.byType(Scrollable).first;
       await tester.scrollUntilVisible(
-        find.text('Connect to your laptop server to browse and download songs.'),
+        find.text('Connect to your server to browse and download songs.'),
         200,
         scrollable: listScrollable,
       );
       expect(
-        find.text('Connect to your laptop server to browse and download songs.'),
+        find.text('Connect to your server to browse and download songs.'),
         findsOneWidget,
       );
 
