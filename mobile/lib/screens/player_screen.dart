@@ -857,10 +857,21 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   Widget _buildTopBar(VampColors colors) {
     final title = _chart?.title ?? widget.song.title;
     final artist = _chart?.artist ?? widget.song.artist;
+    final bpmVal = _chart?.bpm ?? widget.song.bpm;
+    final bpmLabel = bpmVal != null && bpmVal > 0
+        ? '${bpmVal.round()} BPM'
+        : '-- BPM';
+    final meterLabel = '$_beatsPerBar/4';
+    final subtitleParts = <String>[
+      if (artist != null && artist.trim().isNotEmpty) artist.trim(),
+      bpmLabel,
+      meterLabel,
+    ];
+    final subtitle = subtitleParts.join(' · ');
     final isFav = _overrides.favorite;
 
     return Container(
-      height: 52,
+      height: 54,
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Row(
         children: [
@@ -886,17 +897,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                     letterSpacing: -0.2,
                   ),
                 ),
-                if (artist != null && artist.trim().isNotEmpty)
-                  Text(
-                    artist,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: colors.muted,
-                      fontWeight: FontWeight.w500,
-                    ),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: vampMonoStyle(
+                    fontSize: 11.5,
+                    color: colors.muted,
+                    fontWeight: FontWeight.w500,
                   ),
+                ),
               ],
             ),
           ),
@@ -1031,80 +1041,60 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   // ===========================================================================
-  // 2. CONSOLIDATED HARDWARE TELEMETRY STRIP
+  // 2. KEY / CAPO / STRUM PILLS
   // ===========================================================================
 
   Widget _buildTelemetryStrip(VampColors colors, SongChart chart) {
     final transposedKey = transposeKeyLabel(chart.key, _totalShift);
     final compactKey = _compactKeyLabel(transposedKey);
-    final capoLabel = _effectiveTranspose != 0
-        ? 'CAPO $_effectiveCapo ${_effectiveTranspose > 0 ? '+$_effectiveTranspose' : '$_effectiveTranspose'}'
-        : 'CAPO $_effectiveCapo';
-    final bpmVal = chart.bpm ?? widget.song.bpm;
-    final bpmLabel = bpmVal != null && bpmVal > 0
-        ? '${bpmVal.round()} BPM'
-        : '-- BPM';
-    final meterLabel = '$_beatsPerBar/4';
-    final speedLabel = '${_overrides.speed.toStringAsFixed(2)}x';
+    final capoActive = _effectiveCapo > 0 || _effectiveTranspose != 0;
 
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: colors.border, width: 1),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(9),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: IntrinsicHeight(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _TelemetrySegment(
-                  label: 'KEY $compactKey',
-                  colors: colors,
-                  highlighted: _totalShift != 0,
-                  onTap: _openKeySectionsSheet,
-                ),
-                _divider(colors),
-                _TelemetrySegment(
-                  label: capoLabel,
-                  colors: colors,
-                  highlighted: _effectiveCapo > 0 || _effectiveTranspose != 0,
-                  onTap: _openCapoTransposeSheet,
-                ),
-                _divider(colors),
-                _TelemetrySegment(
-                  label: bpmLabel,
-                  colors: colors,
-                ),
-                _divider(colors),
-                _TelemetrySegment(
-                  label: meterLabel,
-                  colors: colors,
-                ),
-                _divider(colors),
-                _TelemetrySegment(
-                  label: speedLabel,
-                  colors: colors,
-                  highlighted: (_overrides.speed - 1.0).abs() > 0.01,
-                  onTap: _openSpeedSheet,
-                ),
-                _divider(colors),
-                _TelemetrySegment(
-                  label: 'STRUM',
-                  colors: colors,
-                  activeToggle: _showStrummingBar,
-                  onTap: () {
-                    setState(() => _showStrummingBar = !_showStrummingBar);
-                  },
-                ),
-              ],
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          return FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minWidth: constraints.maxWidth),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _HeaderPillButton(
+                        label: 'Key: $compactKey',
+                        trailingIcon: Icons.keyboard_arrow_down_rounded,
+                        colors: colors,
+                        onTap: _openKeySectionsSheet,
+                      ),
+                      const SizedBox(width: 8),
+                      _HeaderPillButton(
+                        label: 'Capo: $_effectiveCapo',
+                        trailingIcon: Icons.keyboard_arrow_down_rounded,
+                        colors: colors,
+                        highlighted: capoActive,
+                        onTap: _openCapoTransposeSheet,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(width: 8),
+                  _HeaderPillButton(
+                    label: 'Strum',
+                    leadingIcon: Icons.swap_vert_rounded,
+                    colors: colors,
+                    highlighted: _showStrummingBar,
+                    onTap: () {
+                      setState(() => _showStrummingBar = !_showStrummingBar);
+                    },
+                  ),
+                ],
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -1115,10 +1105,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     return trimmed
         .replaceAll(RegExp(r'\s+major$', caseSensitive: false), '')
         .replaceAll(RegExp(r'\s+minor$', caseSensitive: false), 'm');
-  }
-
-  Widget _divider(VampColors colors) {
-    return Container(width: 1, color: colors.border);
   }
 
   // ===========================================================================
@@ -2315,42 +2301,44 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   ),
                 ),
               ),
-            _buildProgressScrubber(
+            _buildProgressRow(
               colors,
               chart: chart,
               duration: duration,
               enabled: hasAudio && duration > 0,
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(10, 2, 10, 8),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  final maxTimestampWidth =
-                      math.max(48.0, (constraints.maxWidth - 150.0) / 2 - 4.0);
+                  final compact = constraints.maxWidth < 310;
+                  final seekSize = compact ? 36.0 : 40.0;
+                  final playSize = compact ? 48.0 : 52.0;
+                  final innerGap = compact ? 6.0 : 12.0;
+                  final centerWidth = seekSize * 2 + playSize + innerGap * 2;
+                  final maxSideWidth = math.max(
+                    44.0,
+                    (constraints.maxWidth - centerWidth) / 2 - 6.0,
+                  );
+
                   return Stack(
                     alignment: Alignment.center,
                     children: [
                       Align(
                         alignment: Alignment.centerLeft,
                         child: ConstrainedBox(
-                          constraints:
-                              BoxConstraints(maxWidth: maxTimestampWidth),
-                          child: ValueListenableBuilder<double>(
-                            valueListenable: _audio.positionSeconds,
-                            builder: (context, pos, _) {
-                              return FittedBox(
-                                fit: BoxFit.scaleDown,
-                                alignment: Alignment.centerLeft,
-                                child: Text(
-                                  '${_formatClock(pos)} / ${_formatClock(duration)}',
-                                  style: vampMonoStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                    color: colors.muted,
-                                  ),
-                                ),
-                              );
-                            },
+                          constraints: BoxConstraints(maxWidth: maxSideWidth),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: _TransportPillButton(
+                              key: const ValueKey('transport_speed_button'),
+                              label: '${_overrides.speed.toStringAsFixed(2)}x',
+                              colors: colors,
+                              highlighted: (_overrides.speed - 1.0).abs() > 0.01,
+                              onTap: _cycleSpeed,
+                              onLongPress: _openSpeedSheet,
+                            ),
                           ),
                         ),
                       ),
@@ -2359,10 +2347,30 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         mainAxisSize: MainAxisSize.min,
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
+                          IconButton(
+                            key: const ValueKey('transport_seek_back'),
+                            tooltip: 'Back 5 seconds',
+                            onPressed: hasAudio
+                                ? () => unawaited(_audio.skipBy(-5))
+                                : null,
+                            style: IconButton.styleFrom(
+                              minimumSize: Size(seekSize, seekSize),
+                              maximumSize: Size(seekSize, seekSize),
+                              padding: EdgeInsets.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              shape: const CircleBorder(),
+                              foregroundColor: colors.ink,
+                              disabledForegroundColor:
+                                  colors.muted.withValues(alpha: 0.45),
+                            ),
+                            icon: const Icon(Icons.replay_5_rounded, size: 24),
+                          ),
+                          SizedBox(width: innerGap),
                           ValueListenableBuilder<bool>(
                             valueListenable: _audio.isPlaying,
                             builder: (context, playing, _) {
                               return Material(
+                                key: const ValueKey('transport_play_button'),
                                 color:
                                     hasAudio ? colors.accent : colors.elevated,
                                 shape: const CircleBorder(),
@@ -2373,13 +2381,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                       : null,
                                   customBorder: const CircleBorder(),
                                   child: SizedBox(
-                                    width: 42,
-                                    height: 42,
+                                    width: playSize,
+                                    height: playSize,
                                     child: Icon(
                                       playing
                                           ? Icons.pause_rounded
                                           : Icons.play_arrow_rounded,
-                                      size: 24,
+                                      size: compact ? 26 : 28,
                                       color: hasAudio
                                           ? colors.onAccent
                                           : colors.muted,
@@ -2389,22 +2397,43 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                               );
                             },
                           ),
-                          const SizedBox(width: 8),
-                          _TransportPillButton(
-                            label: 'A-B',
-                            colors: colors,
-                            highlighted: hasLoop,
-                            onTap: _handleTransportLoopButton,
-                          ),
-                          const SizedBox(width: 6),
-                          _TransportPillButton(
-                            label: '${_overrides.speed.toStringAsFixed(2)}x',
-                            colors: colors,
-                            highlighted: (_overrides.speed - 1.0).abs() > 0.01,
-                            onTap: _cycleSpeed,
-                            onLongPress: _openSpeedSheet,
+                          SizedBox(width: innerGap),
+                          IconButton(
+                            key: const ValueKey('transport_seek_forward'),
+                            tooltip: 'Forward 5 seconds',
+                            onPressed: hasAudio
+                                ? () => unawaited(_audio.skipBy(5))
+                                : null,
+                            style: IconButton.styleFrom(
+                              minimumSize: Size(seekSize, seekSize),
+                              maximumSize: Size(seekSize, seekSize),
+                              padding: EdgeInsets.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              shape: const CircleBorder(),
+                              foregroundColor: colors.ink,
+                              disabledForegroundColor:
+                                  colors.muted.withValues(alpha: 0.45),
+                            ),
+                            icon: const Icon(Icons.forward_5_rounded, size: 24),
                           ),
                         ],
+                      ),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: maxSideWidth),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerRight,
+                            child: _TransportPillButton(
+                              key: const ValueKey('transport_loop_button'),
+                              label: 'A-B',
+                              colors: colors,
+                              highlighted: hasLoop,
+                              onTap: _handleTransportLoopButton,
+                            ),
+                          ),
+                        ),
                       ),
                     ],
                   );
@@ -2413,6 +2442,66 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildProgressRow(
+    VampColors colors, {
+    required SongChart? chart,
+    required double duration,
+    required bool enabled,
+  }) {
+    final labelStyle = vampMonoStyle(
+      fontSize: 11,
+      fontWeight: FontWeight.w500,
+      color: colors.muted,
+    );
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+      child: Row(
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 34, maxWidth: 48),
+            child: ValueListenableBuilder<double>(
+              valueListenable: _audio.positionSeconds,
+              builder: (context, pos, _) {
+                return FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    _formatClock(pos),
+                    key: const ValueKey('position_label'),
+                    style: labelStyle,
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: _buildProgressScrubber(
+              colors,
+              chart: chart,
+              duration: duration,
+              enabled: enabled,
+            ),
+          ),
+          const SizedBox(width: 10),
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 34, maxWidth: 48),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Text(
+                _formatClock(duration),
+                key: const ValueKey('duration_label'),
+                style: labelStyle,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -2430,6 +2519,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     }
 
     return SizedBox(
+      key: const ValueKey('progress_scrubber'),
       height: 22,
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -2469,55 +2559,76 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 }
 
-class _TelemetrySegment extends StatelessWidget {
-  const _TelemetrySegment({
+class _HeaderPillButton extends StatelessWidget {
+  const _HeaderPillButton({
     required this.label,
     required this.colors,
+    required this.onTap,
+    this.leadingIcon,
+    this.trailingIcon,
     this.highlighted = false,
-    this.activeToggle = false,
-    this.onTap,
   });
 
   final String label;
   final VampColors colors;
+  final VoidCallback onTap;
+  final IconData? leadingIcon;
+  final IconData? trailingIcon;
   final bool highlighted;
-  final bool activeToggle;
-  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final bgColor = activeToggle ? colors.accentSoft : Colors.transparent;
-    final fgColor = (activeToggle || highlighted) ? colors.accent : colors.ink;
-
-    final body = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
-      color: bgColor,
-      alignment: Alignment.center,
-      child: Text(
-        label,
-        maxLines: 1,
-        style: vampMonoStyle(
-          fontSize: 10.5,
-          fontWeight:
-              (activeToggle || highlighted) ? FontWeight.w700 : FontWeight.w600,
-          color: fgColor,
-          height: 1.0,
+    final fgColor = highlighted ? colors.accent : colors.ink;
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        splashColor: colors.accentSoft,
+        highlightColor: colors.accentSoft,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+          decoration: BoxDecoration(
+            color: highlighted ? colors.accentSoft : colors.surface,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: highlighted ? colors.accent : colors.border,
+              width: 1,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (leadingIcon != null) ...[
+                Icon(leadingIcon, size: 15, color: fgColor),
+                const SizedBox(width: 4),
+              ],
+              Text(
+                label,
+                maxLines: 1,
+                style: vampMonoStyle(
+                  fontSize: 11.5,
+                  fontWeight: highlighted ? FontWeight.w700 : FontWeight.w600,
+                  color: fgColor,
+                  height: 1.0,
+                ),
+              ),
+              if (trailingIcon != null) ...[
+                const SizedBox(width: 2),
+                Icon(trailingIcon, size: 16, color: fgColor),
+              ],
+            ],
+          ),
         ),
       ),
-    );
-
-    if (onTap == null) return body;
-    return InkWell(
-      onTap: onTap,
-      splashColor: colors.accentSoft,
-      highlightColor: colors.accentSoft,
-      child: body,
     );
   }
 }
 
 class _TransportPillButton extends StatelessWidget {
   const _TransportPillButton({
+    super.key,
     required this.label,
     required this.colors,
     required this.onTap,
@@ -2535,16 +2646,18 @@ class _TransportPillButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       color: Colors.transparent,
-      borderRadius: BorderRadius.circular(7),
+      borderRadius: BorderRadius.circular(999),
       child: InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
-        borderRadius: BorderRadius.circular(7),
+        borderRadius: BorderRadius.circular(999),
+        splashColor: colors.accentSoft,
+        highlightColor: colors.accentSoft,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
-            color: highlighted ? colors.accentSoft : colors.elevated,
-            borderRadius: BorderRadius.circular(7),
+            color: highlighted ? colors.accentSoft : colors.surface,
+            borderRadius: BorderRadius.circular(999),
             border: Border.all(
               color: highlighted ? colors.accent : colors.border,
               width: 1,
@@ -2553,8 +2666,8 @@ class _TransportPillButton extends StatelessWidget {
           child: Text(
             label,
             style: vampMonoStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w700,
+              fontSize: 11.5,
+              fontWeight: highlighted ? FontWeight.w700 : FontWeight.w600,
               color: highlighted ? colors.accent : colors.ink,
               height: 1.0,
             ),

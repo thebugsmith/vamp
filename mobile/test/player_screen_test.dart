@@ -49,6 +49,7 @@ class _FakeAudioController implements VampAudioController {
 
   ChordVoicing? lastPreviewedVoicing;
   double? lastSeekSeconds;
+  final List<double> skipDeltas = <double>[];
 
   @override
   double get effectivePositionSeconds =>
@@ -91,8 +92,10 @@ class _FakeAudioController implements VampAudioController {
   }
 
   @override
-  Future<void> skipBy(double deltaSeconds) =>
-      seekTo(positionSeconds.value + deltaSeconds);
+  Future<void> skipBy(double deltaSeconds) {
+    skipDeltas.add(deltaSeconds);
+    return seekTo(positionSeconds.value + deltaSeconds);
+  }
 
   @override
   Future<void> setSpeed(double newSpeed) async {
@@ -274,35 +277,62 @@ void main() {
       ),
     );
 
-    for (var i = 0; i < 20 && find.text('KEY G').evaluate().isEmpty; i++) {
+    for (var i = 0; i < 20 && find.text('Key: G').evaluate().isEmpty; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
       await tester.pump();
     }
     await tester.pumpAndSettle();
 
-    // Top bar and no-audio notice.
+    // Top bar subtitle and no-audio notice.
     expect(find.text('Test Song'), findsOneWidget);
-    expect(find.text('Test Artist'), findsOneWidget);
+    expect(find.text('Test Artist · 120 BPM · 4/4'), findsOneWidget);
     expect(find.text('No audio file - chart view only'), findsOneWidget);
 
-    // Five-second skip buttons are removed and transport controls are centered.
-    expect(find.byTooltip('Back 5 seconds'), findsNothing);
-    expect(find.byTooltip('Forward 5 seconds'), findsNothing);
-    expect(find.byIcon(Icons.replay_5_rounded), findsNothing);
-    expect(find.byIcon(Icons.forward_5_rounded), findsNothing);
+    // Header pill row replaces old telemetry strip.
+    expect(find.text('Key: G'), findsOneWidget);
+    expect(find.text('Capo: 0'), findsOneWidget);
+    expect(find.text('Strum'), findsOneWidget);
+    expect(find.text('KEY G'), findsNothing);
+    expect(find.text('CAPO 0'), findsNothing);
+    expect(find.text('120 BPM'), findsNothing);
+    expect(find.text('4/4'), findsNothing);
+    expect(find.text('STRUM'), findsNothing);
+
+    // Progress row: scrubber does not span edge-to-edge and sits between timers.
+    final scrubber = find.byKey(const ValueKey('progress_scrubber'));
+    final posLabel = find.byKey(const ValueKey('position_label'));
+    final durLabel = find.byKey(const ValueKey('duration_label'));
+    expect(scrubber, findsOneWidget);
+    expect(posLabel, findsOneWidget);
+    expect(durLabel, findsOneWidget);
+    final scrubberRect = tester.getRect(scrubber);
+    expect(scrubberRect.width, lessThan(390.0));
+    expect(tester.getRect(posLabel).right, lessThanOrEqualTo(scrubberRect.left));
+    expect(tester.getRect(durLabel).left, greaterThanOrEqualTo(scrubberRect.right));
+
+    // Transport layout: speed left, centered [back, play, forward], A-B right.
+    final backBtn = find.byKey(const ValueKey('transport_seek_back'));
+    final fwdBtn = find.byKey(const ValueKey('transport_seek_forward'));
+    final playBtn = find.byKey(const ValueKey('transport_play_button'));
+    final speedBtn = find.byKey(const ValueKey('transport_speed_button'));
+    final loopBtn = find.byKey(const ValueKey('transport_loop_button'));
     final centerControls = find.byKey(
       const ValueKey('transport_controls_center'),
     );
-    expect(centerControls, findsOneWidget);
-    expect(tester.getCenter(centerControls).dx, closeTo(390 / 2, 1.0));
+    expect(find.byTooltip('Back 5 seconds'), findsOneWidget);
+    expect(find.byTooltip('Forward 5 seconds'), findsOneWidget);
+    expect(find.byIcon(Icons.replay_5_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.forward_5_rounded), findsOneWidget);
+    expect(playBtn, findsOneWidget);
+    expect(find.text('1.00x'), findsOneWidget);
+    expect(find.text('A-B'), findsOneWidget);
+    expect(tester.widget<IconButton>(backBtn).onPressed, isNull);
+    expect(tester.widget<IconButton>(fwdBtn).onPressed, isNull);
 
-    // Telemetry strip segments.
-    expect(find.text('KEY G'), findsOneWidget);
-    expect(find.text('CAPO 0'), findsOneWidget);
-    expect(find.text('120 BPM'), findsOneWidget);
-    expect(find.text('4/4'), findsOneWidget);
-    expect(find.text('1.00x'), findsWidgets);
-    expect(find.text('STRUM'), findsOneWidget);
+    final centerRect = tester.getRect(centerControls);
+    expect(centerRect.center.dx, closeTo(390 / 2, 1.0));
+    expect(tester.getRect(speedBtn).right, lessThanOrEqualTo(centerRect.left));
+    expect(tester.getRect(loopBtn).left, greaterThanOrEqualTo(centerRect.right));
 
     // Default split dock renders both FretboardDiagram and ChordTimelineRail.
     expect(find.byType(FretboardDiagram), findsOneWidget);
@@ -317,9 +347,9 @@ void main() {
     expect(find.text('KEY CHANGE: A major'), findsOneWidget);
 
     // Toggle inline strumming bar.
-    await tester.ensureVisible(find.text('STRUM'));
+    await tester.ensureVisible(find.text('Strum'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('STRUM'));
+    await tester.tap(find.text('Strum'));
     await tester.pumpAndSettle();
     expect(find.byType(StrummingOverlayBar), findsOneWidget);
 
@@ -386,15 +416,92 @@ void main() {
       ),
     );
 
-    for (var i = 0; i < 20 && find.text('KEY G').evaluate().isEmpty; i++) {
+    for (var i = 0; i < 20 && find.text('Key: G').evaluate().isEmpty; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
       await tester.pump();
     }
     await tester.pumpAndSettle();
 
-    expect(find.text('KEY G'), findsOneWidget);
+    expect(find.text('Test Artist · 120 BPM · 4/4'), findsOneWidget);
+    expect(find.text('Key: G'), findsOneWidget);
+    expect(find.text('Capo: 0'), findsOneWidget);
+    expect(find.text('Strum'), findsOneWidget);
     expect(find.byType(FretboardDiagram), findsOneWidget);
     expect(find.byType(ChordTimelineRail), findsOneWidget);
+
+    final scrubberRect = tester.getRect(find.byKey(const ValueKey('progress_scrubber')));
+    expect(scrubberRect.width, lessThan(320.0));
+    expect(
+      tester.getRect(find.byKey(const ValueKey('position_label'))).right,
+      lessThanOrEqualTo(scrubberRect.left),
+    );
+    expect(
+      tester.getRect(find.byKey(const ValueKey('duration_label'))).left,
+      greaterThanOrEqualTo(scrubberRect.right),
+    );
+
+    final centerRect = tester.getRect(find.byKey(const ValueKey('transport_controls_center')));
+    expect(centerRect.center.dx, closeTo(320 / 2, 1.0));
+    expect(
+      tester.getRect(find.byKey(const ValueKey('transport_speed_button'))).right,
+      lessThanOrEqualTo(centerRect.left),
+    );
+    expect(
+      tester.getRect(find.byKey(const ValueKey('transport_loop_button'))).left,
+      greaterThanOrEqualTo(centerRect.right),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('5-second seek buttons call skipBy on audio song',
+      (tester) async {
+    final prefs = await createPrefs(isDarkMode: true);
+    final fakeAudio = _FakeAudioController();
+    fakeAudio.durationSeconds.value = 60.0;
+    fakeAudio.positionSeconds.value = 10.0;
+    fakeAudio.effectivePositionSecondsNotifier.value = 10.0;
+    addTearDown(fakeAudio.dispose);
+
+    final audioSong = sampleSong.copyWith(
+      audioPath: p.join(songDir.path, 'audio.mp3'),
+    );
+
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          home: PlayerScreen(
+            song: audioSong,
+            audioController: fakeAudio,
+          ),
+        ),
+      ),
+    );
+
+    for (var i = 0; i < 20 && find.text('Key: G').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+
+    final backBtn = find.byKey(const ValueKey('transport_seek_back'));
+    final fwdBtn = find.byKey(const ValueKey('transport_seek_forward'));
+    expect(tester.widget<IconButton>(backBtn).onPressed, isNotNull);
+    expect(tester.widget<IconButton>(fwdBtn).onPressed, isNotNull);
+
+    await tester.tap(fwdBtn);
+    await tester.pump();
+    expect(fakeAudio.skipDeltas, [5.0]);
+    expect(fakeAudio.positionSeconds.value, 15.0);
+
+    await tester.tap(backBtn);
+    await tester.pump();
+    expect(fakeAudio.skipDeltas, [5.0, -5.0]);
+    expect(fakeAudio.positionSeconds.value, 10.0);
     expect(tester.takeException(), isNull);
   });
 
@@ -423,7 +530,7 @@ void main() {
       ),
     );
 
-    for (var i = 0; i < 20 && find.text('KEY G').evaluate().isEmpty; i++) {
+    for (var i = 0; i < 20 && find.text('Key: G').evaluate().isEmpty; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
       await tester.pump();
     }
