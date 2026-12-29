@@ -648,9 +648,19 @@ class _LibraryTopBar extends StatelessWidget {
           Flexible(
             child: Row(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
+                Image.asset(
+                  isDark
+                      ? 'assets/brand/vamp-logo.png'
+                      : 'assets/brand/vamp-logo-light.png',
+                  key: const ValueKey('vamp_brand_logo'),
+                  width: 28,
+                  height: 28,
+                  fit: BoxFit.contain,
+                  semanticLabel: 'Vamp',
+                ),
+                const SizedBox(width: 8),
                 Flexible(
                   child: Text(
                     title,

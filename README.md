@@ -1,5 +1,7 @@
 # vamp
 
+![Vamp](docs/brand/brand-banner.png)
+
 Vamp turns a song into a synced chord and lyric sheet, from the audio analysis engine to the player app.
 
 The project includes a Python CLI that separates stems, detects beats, key/time signature, chords and synced lyrics, an HTTP/SSE server for remote analysis and library sync, and a Flutter app for Android and Linux with offline playback, synced lyrics, chord diagrams and practice tools.

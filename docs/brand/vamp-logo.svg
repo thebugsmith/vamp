@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="100%" height="100%" class="vamp-svg" role="img" aria-label="VAMP Geometric Logo">
+  <defs>
+    <!-- Vibrant Chord Dot Radial Gradients -->
+    <radialGradient id="gradAmber-export" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#FFD166"/>
+      <stop offset="55%" stop-color="#FFA726"/>
+      <stop offset="100%" stop-color="#E67E00"/>
+    </radialGradient>
+    <radialGradient id="gradRed-export" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#FF7A59"/>
+      <stop offset="55%" stop-color="#FF4D2D"/>
+      <stop offset="100%" stop-color="#C8280E"/>
+    </radialGradient>
+    <radialGradient id="gradYellow-export" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#FEF08A"/>
+      <stop offset="55%" stop-color="#FACC15"/>
+      <stop offset="100%" stop-color="#CA8A04"/>
+    </radialGradient>
+
+    <!-- Soft Glow Filter for Finger-Position Dots -->
+    <filter id="dotGlow-export" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="3.5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Subtle Horizontal Guitar Fret Lines across Left Arm -->
+  <g fill="none" stroke-width="2.4" stroke-linecap="round" opacity="0.85">
+    <line x1="39.5" y1="66" x2="87.5" y2="66" stroke="#5A606E"/>
+    <line x1="55.1" y1="98" x2="103.1" y2="98" stroke="#5A606E"/>
+    <line x1="70.6" y1="130" x2="118.6" y2="130" stroke="#5A606E"/>
+  </g>
+
+  <!-- Main Geometric V Silhouette & Continuous Ribbon Guitar Strings -->
+  <g fill="none" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Top Horizontal Caps -->
+    <line x1="24" y1="34" x2="72" y2="34" stroke="#F8FAFC"/>
+    <line x1="168" y1="34" x2="216" y2="34" stroke="#F8FAFC"/>
+
+    <!-- String 1 (Outermost Left -> Smooth Bottom Bend -> Lower Outer Right Edge) -->
+    <path d="M 24 34 L 96 182 Q 120 222 144 182 L 172 125" stroke="#F8FAFC"/>
+
+    <!-- Upper Outer Right Edge (above Play Triangle Notch) -->
+    <path d="M 199 69 L 216 34" stroke="#F8FAFC"/>
+
+    <!-- String 2 (Center-Left -> Smooth Ribbon Curve into Right Arm) -->
+    <path d="M 40 34 L 104 166 Q 121 198 148 174" stroke="#F8FAFC"/>
+
+    <!-- String 3 (Center-Right -> Smooth Ribbon Curve into Right Arm) -->
+    <path d="M 56 34 L 111 148 Q 122 176 155 160" stroke="#F8FAFC"/>
+
+    <!-- String 4 (Inner-Right Left Arm -> Inner V Vertex -> Inner Right Arm) -->
+    <path d="M 72 34 L 120 134 L 168 34" stroke="#F8FAFC"/>
+  </g>
+
+  <!-- Integrated Rounded Play Triangle in Right-Arm Notch -->
+  <path
+    d="M 177 77.5
+       Q 177 73 181 75.3
+       L 206 90.2
+       Q 210 92.5 206 94.8
+       L 181 109.7
+       Q 177 112 177 107.5 Z"
+    fill="#F8FAFC"
+  />
+
+  <!-- 3 Glowing Finger-Position Chord Dots -->
+  <g filter="url(#dotGlow-export)">
+    <!-- 1. Upper Dot (Inner-Right String) — Warm Amber-Orange -->
+    <circle cx="88.5" cy="68" r="10.5" fill="url(#gradAmber-export)" class="v-dot v-dot-0"/>
+    <!-- 2. Middle Dot (Center-Left String) — Vibrant Signal Red-Orange -->
+    <circle cx="71.1" cy="98" r="10.5" fill="url(#gradRed-export)" class="v-dot v-dot-1"/>
+    <!-- 3. Lower Dot (Outer-Left String) — Warm Golden Yellow -->
+    <circle cx="69.7" cy="128" r="10.5" fill="url(#gradYellow-export)" class="v-dot v-dot-2"/>
+  </g>
+</svg>
