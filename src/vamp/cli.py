@@ -17,19 +17,19 @@ DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "outputs"
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="vamp",
+        prog="vamp-cli",
         description="Song analysis CLI: audio separation, beats, chords, word-level lyrics, key/capo detection, and chord sheets.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "examples:\n"
-            "  vamp run \"https://youtu.be/...\" --language hi --capo\n"
-            "  vamp run \"https://open.spotify.com/track/...\"\n"
-            "  vamp separate song.mp3 -o outputs/ -f wav\n"
-            "  vamp analyze outputs/inst.wav outputs/vocals.wav -o outputs/song.json --language hi --capo\n"
-            "  vamp merge --beats b.json --chords c.json --lyrics l.json --print-sheet --capo\n"
-            "  vamp fetch-lyrics \"Elliot James Reay - I Think They Call This Love\"\n"
-            "  vamp view outputs/song.json samples/song.webm\n\n"
-            "common flags (see `vamp <command> --help` for all options):\n"
+            "  vamp-cli run \"https://youtu.be/...\" --language hi --capo\n"
+            "  vamp-cli run \"https://open.spotify.com/track/...\"\n"
+            "  vamp-cli separate song.mp3 -o outputs/ -f wav\n"
+            "  vamp-cli analyze outputs/inst.wav outputs/vocals.wav -o outputs/song.json --language hi --capo\n"
+            "  vamp-cli merge --beats b.json --chords c.json --lyrics l.json --print-sheet --capo\n"
+            "  vamp-cli fetch-lyrics \"Elliot James Reay - I Think They Call This Love\"\n"
+            "  vamp-cli view outputs/song.json samples/song.webm\n\n"
+            "common flags (see `vamp-cli <command> --help` for all options):\n"
             "  run           URL_OR_AUDIO, -o DIR, --title, --language, --whisper-model, --compute-type,\n"
             "                --lyrics-file TXT, --no-auto-lyrics, --no-romanize, --capo, --no-view, --port, --keep-stems, --force\n"
             "  separate      -o DIR, -m MODEL, --model-dir DIR, -f FORMAT, --single-stem, --segment-size,\n"
@@ -169,7 +169,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--beats",
         type=Path,
         default=None,
-        help="Optional beats JSON from `vamp beats` for beat-snapping.",
+        help="Optional beats JSON from `vamp-cli beats` for beat-snapping.",
     )
     chords.add_argument(
         "--chord-dict",

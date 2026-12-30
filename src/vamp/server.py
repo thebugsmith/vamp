@@ -868,7 +868,7 @@ def serve_api(
         import uvicorn
     except ImportError as exc:
         raise RuntimeError(
-            "uvicorn is required for `vamp serve`. Install starlette, uvicorn, and python-multipart."
+            "uvicorn is required for `vamp-cli serve`. Install starlette, uvicorn, and python-multipart."
         ) from exc
 
     app = create_app(

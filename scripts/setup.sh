@@ -55,12 +55,26 @@ if [ ! -f "$MDX_MODEL" ]; then
     cp "$HOME/Downloads/UVR-MDX-NET-Inst_HQ_3.onnx" "$MDX_MODEL"
   else
     echo "  Warning: $MDX_MODEL not found."
-    echo "           Place UVR-MDX-NET-Inst_HQ_3.onnx in models/ before running 'vamp separate'."
+    echo "           Place UVR-MDX-NET-Inst_HQ_3.onnx in models/ before running 'vamp-cli separate'."
   fi
 else
   echo "  Found $MDX_MODEL."
 fi
 
+echo "==> Installing vamp-cli launcher"
+mkdir -p "$HOME/.local/bin"
+if command -v ln >/dev/null 2>&1; then
+  ln -sf "$ROOT_DIR/.venv/bin/vamp-cli" "$HOME/.local/bin/vamp-cli"
+else
+  cp "$ROOT_DIR/.venv/bin/vamp-cli" "$HOME/.local/bin/vamp-cli"
+  chmod +x "$HOME/.local/bin/vamp-cli"
+fi
+
 echo "==> Verifying CLI"
-.venv/bin/vamp --version
-echo "Done! Try: uv run vamp run \"https://youtu.be/...\"  (or a local audio file path)"
+"$ROOT_DIR/.venv/bin/vamp-cli" --version
+if command -v vamp-cli >/dev/null 2>&1; then
+  echo "  vamp-cli is available on PATH."
+else
+  echo "  Note: add ~/.local/bin to PATH to run 'vamp-cli' directly."
+fi
+echo "Done! Try: vamp-cli run \"https://youtu.be/...\"  (or a local audio file path)"

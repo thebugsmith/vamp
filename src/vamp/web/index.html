@@ -1053,7 +1053,7 @@
 
     function togglePlay() {
       if (!song || !song.has_audio) {
-        showStatus("No audio file loaded. Run: vamp view <song.json> <audio_file>");
+        showStatus("No audio file loaded. Run: vamp-cli view <song.json> <audio_file>");
         return;
       }
       if (els.audio.paused) {
@@ -1144,7 +1144,7 @@
         els.audio.load();
         els.playBtn.disabled = false;
       } else {
-        showStatus("No audio file attached. Run: vamp view <song.json> <audio_file>");
+        showStatus("No audio file attached. Run: vamp-cli view <song.json> <audio_file>");
       }
 
       renderSheet();

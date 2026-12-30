@@ -567,7 +567,7 @@ def run_pipeline(
             lyrics_args.extend(["--language", effective_language])
         _run_stage(lyrics_args)
 
-    # 7. Merge into song.json (storing audio_path so `vamp view song.json` auto-loads it).
+    # 7. Merge into song.json (storing audio_path so `vamp-cli view song.json` auto-loads it).
     _report("merging", 95, "Merging beats, chords, and lyrics into song.json")
     from vamp.merge import format_chord_sheet, save_merged_song
 

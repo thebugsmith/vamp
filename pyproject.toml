@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.scripts]
-vamp = "vamp.cli:main"
+vamp-cli = "vamp.cli:main"
 
 [build-system]
 requires = ["hatchling"]

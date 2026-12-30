@@ -2,55 +2,60 @@
 
 ![Vamp](docs/brand/brand-banner.png)
 
-Vamp turns a song into a synced chord and lyric sheet, from the audio analysis engine to the player app.
+Vamp turns a song into a synced chord and lyric sheet you can play along with. The Android and Linux app plays your downloaded song library offline and connects to a Vamp analysis server for new song analysis and library sync.
 
-The project includes a Python CLI that separates stems, detects beats, key/time signature, chords and synced lyrics, an HTTP/SSE server for remote analysis and library sync, and a Flutter app for Android and Linux with offline playback, synced lyrics, chord diagrams and practice tools.
+| Library | Player | Upload & Sync |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/library.png" width="270" alt="Vamp library" /> | <img src="docs/screenshots/player.png" width="270" alt="Vamp player" /> | <img src="docs/screenshots/upload.png" width="270" alt="Vamp Upload & Sync" /> |
 
-## Features
+## What the app does
 
-- Audio separation into instrumental and vocal stems
-- Beat, BPM, time signature, key and capo detection
-- Rich chord recognition with triads, `maj7`, `min7`, `7`, `6`, `sus`, `dim` and `aug` names
-- Synced LRCLIB lyrics with forced word-level alignment on vocals
-- Word-timed chord placement and merged `song.json` charts
-- Local analysis server with LAN discovery, URL/audio upload, SSE progress and library sync
-- Android and Linux app with offline library, synced lyrics, chord diagrams, key/capo controls, speed, A-B loop and 5-second seek
+- Offline library with album art, artist, key, capo, BPM and favorites
+- Synced player with word-timed lyrics and chord changes placed at the exact word position
+- Guitar and ukulele chord diagrams with alternate voicings and strumming patterns
+- Key, capo and transpose controls from the player header
+- Speed control, A-B loop, 5-second skip buttons and desktop Space play/pause
+- Daily light and dark themes with a hardware-inspired dark studio look
+- Upload a YouTube/Spotify link or audio file to your analysis server and watch progress live
+- Discover the server on LAN, browse its library and use Download all to sync new or updated songs
+- LAN discovery falls back to direct localhost and subnet probes when mDNS is unavailable
 
-## Setup
+## Download
 
-Run the one-step setup script (idempotent):
+Get the latest Android APK and Linux desktop bundle from [GitHub Releases](https://github.com/thebugsmith/vamp/releases).
+
+- Android: install `vamp-android-*.apk`
+- Linux: extract `vamp-linux-x64-*.tar.gz` and run `./vamp`
+
+Open **Upload & Sync** to connect to your analysis server. When the app and server are on the same machine or local network it normally discovers the server automatically, or you can press **Scan LAN** or enter the server URL manually.
+
+## Run the analysis server
+
+The server runs the Python analysis stack: audio separation, beats, chords, synced lyrics, key detection and library sync.
+
+Install the CLI and models once:
 
 ```bash
 ./scripts/setup.sh
 ```
 
-Or manually:
-- Python 3.12 managed with `uv`
-- Dependencies installed via `uv sync` (`audio-separator[gpu]`, `beat-this`, `lv-chordia`, `librosa<1.0` for `audioread` compatibility, `nvidia-curand` for ONNX Runtime CUDA)
-- WhisperX lives in an isolated `.venv-whisperx` (gitignored) so its pinned PyTorch 2.8 / CUDA 12 / CPU `onnxruntime` deps don't conflict with the main CUDA 13 environment
-- Local models stored in `models/` (`UVR-MDX-NET-Inst_HQ_3.onnx`, `beat_this-final0.ckpt`, gitignored)
+The setup script installs dependencies and models, sets up the isolated WhisperX environment and links the `vamp-cli` command into `~/.local/bin`.
 
-## Run the app server
-
-Start the server that powers URL/audio analysis and song sync in the app:
+Start the server for the app:
 
 ```bash
-uv run vamp serve --host 0.0.0.0 --port 8765
+vamp-cli serve --host 0.0.0.0 --port 8765
 ```
 
-The server listens on port `8765`, advertises itself on the local network for app discovery, and reads/writes analyzed songs in `outputs/`. Override paths or the port if needed:
+The server listens on port `8765`, advertises itself on the local network for app discovery and reads/writes analyzed songs in `outputs/`. Override the paths or port when needed:
 
 ```bash
-uv run vamp serve --host 0.0.0.0 --port 8765 -o outputs --samples-dir samples
+vamp-cli serve --host 0.0.0.0 --port 8765 -o outputs --samples-dir samples
 ```
 
-In the app, open the Upload & Sync tab to pick a discovered server or enter `http://<server-ip>:8765`, then submit a link/audio file for analysis or sync finished songs to the device.
+Then open **Upload & Sync** in the app to submit a link or audio file or sync finished songs to your device.
 
-## App
-
-Download the latest Android APK and Linux desktop build from [GitHub Releases](https://github.com/thebugsmith/vamp/releases).
-
-Build from source:
+## Build the app
 
 ```bash
 cd mobile
@@ -60,61 +65,17 @@ flutter build linux --release
 flutter build apk --release
 ```
 
-Android output: `mobile/build/app/outputs/flutter-apk/app-release.apk`.
+- Android output: `mobile/build/app/outputs/flutter-apk/app-release.apk`
+- Linux output: `mobile/build/linux/x64/release/bundle/vamp`
 
-Linux output: `mobile/build/linux/x64/release/bundle/vamp`.
+## CLI
 
-## CLI usage
-
-One-command end-to-end run from a YouTube link or Spotify track link (downloads audio via YouTube, separates, extracts beats/chords/lyrics, fetches LRCLIB lyrics, merges, and opens the browser viewer, caching every stage):
-
-```bash
-uv run vamp run "https://youtu.be/..." --language hi
-uv run vamp run "https://open.spotify.com/track/..."
-uv run vamp run "https://youtu.be/..." --no-view --capo
-```
-
-Separate a song into instrumental and vocal stems:
+Vamp also includes `vamp-cli` for direct analysis and automation:
 
 ```bash
-uv run vamp separate path/to/song.mp3
+vamp-cli --help
+vamp-cli run "https://youtu.be/..." --language hi --capo
+vamp-cli serve --host 0.0.0.0 --port 8765
 ```
 
-Run the full analysis pipeline (beats → chords → lyrics → merged `song.json` + terminal chord sheet):
-
-```bash
-uv run vamp analyze outputs/song_Instrumental.wav outputs/song_Vocals.wav -o outputs/song.json --auto-lyrics --capo
-```
-
-Or run each stage individually:
-
-```bash
-uv run vamp beats outputs/song_Instrumental.wav -o outputs/beats.json
-uv run vamp chords outputs/song_Instrumental.wav --beats outputs/beats.json -o outputs/chords.json
-uv run vamp lyrics outputs/song_Vocals.wav -o outputs/lyrics.json --model small --compute-type int8
-uv run vamp fetch-lyrics --audio samples/song.webm -o lyrics/song.txt
-uv run vamp merge --beats outputs/beats.json --chords outputs/chords.json --lyrics outputs/lyrics.json --lyrics-file lyrics/song.txt -o outputs/song.json --print-sheet
-```
-
-Open the synced browser viewer (aligned chords + lyrics, real-time word/chord highlighting, capo toggle, click-to-seek):
-
-```bash
-uv run vamp view outputs/song.json samples/song.webm
-```
-
-Common separation options:
-
-```bash
-uv run vamp separate path/to/song.mp3 -o outputs/ -f flac
-uv run vamp separate path/to/song.mp3 --single-stem Instrumental
-uv run vamp separate path/to/song.mp3 --segment-size 128 --denoise
-```
-
-You can also invoke `audio-separator` directly:
-
-```bash
-uv run audio-separator path/to/song.mp3 \
-  --model_file_dir models \
-  -m UVR-MDX-NET-Inst_HQ_3.onnx \
-  --output_dir outputs
-```
+See [docs/cli.md](docs/cli.md) for the full CLI reference, stage-by-stage commands and options.
