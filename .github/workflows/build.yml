@@ -16,6 +16,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -24,11 +26,58 @@ jobs:
         with:
           flutter-version: "3.47.9"
           cache: true
+      - name: Prepare release version
+        id: version
+        run: python3 scripts/prepare_release.py --tag "${GITHUB_REF_NAME}"
+      - name: Prepare release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+              if [ -z "${!name}" ]; then
+                echo "::error::Missing GitHub secret $name for release signing"
+                exit 1
+              fi
+            done
+          fi
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/vamp-release.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/vamp-release.jks" >> "$GITHUB_ENV"
+          fi
       - name: Build release APK
         working-directory: mobile
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VAMP_REQUIRE_RELEASE_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}
         run: |
           flutter pub get
           flutter build apk --release
+      - name: Verify APK signing and version
+        env:
+          EXPECTED_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          APK="mobile/build/app/outputs/flutter-apk/app-release.apk"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            APKSIGNER="$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n 1)"
+            CERTS="$("$APKSIGNER" verify --print-certs "$APK")"
+            echo "$CERTS"
+            if echo "$CERTS" | grep -qi "Android Debug"; then
+              echo "::error::Release APK is signed with debug keys"
+              exit 1
+            fi
+            AAPT="$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -name aapt | sort -V | tail -n 1)"
+            "$AAPT" dump badging "$APK" | grep -E '^package:|^application-label:'
+            "$AAPT" dump badging "$APK" | grep -q "versionName='${EXPECTED_VERSION}'" || {
+              echo "::error::APK versionName does not match ${EXPECTED_VERSION}"
+              exit 1
+            }
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: vamp-android-apk
@@ -41,10 +90,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.47.9"
           cache: true
+      - name: Prepare release version
+        id: version
+        run: python3 scripts/prepare_release.py --tag "${GITHUB_REF_NAME}"
       - name: Install Linux desktop dependencies
         run: |
           sudo apt-get update
@@ -53,9 +107,17 @@ jobs:
             libgtk-3-dev liblzma-dev libmpv-dev libasound2-dev libpulse-dev
       - name: Build Linux release bundle
         working-directory: mobile
+        env:
+          EXPECTED_VERSION: ${{ steps.version.outputs.version }}
         run: |
           flutter pub get
           flutter build linux --release
+          VERSION_FILE="build/linux/x64/release/bundle/data/flutter_assets/version.json"
+          cat "$VERSION_FILE"
+          grep -q "\"version\":\"${EXPECTED_VERSION}\"" "$VERSION_FILE" || {
+            echo "::error::Linux bundle version does not match ${EXPECTED_VERSION}"
+            exit 1
+          }
       - name: Package Linux bundle
         run: |
           tar -czf vamp-linux-x64.tar.gz -C mobile/build/linux/x64/release/bundle .
@@ -71,9 +133,31 @@ jobs:
     needs: [android, linux]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+      - name: Prepare release notes
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          PREV_TAG="$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)"
+          {
+            echo "## Vamp ${VERSION}"
+            echo
+            echo "### What's changed"
+            if [ -n "$PREV_TAG" ]; then
+              git log --no-merges --reverse --pretty=format:'- %s' "${PREV_TAG}..${GITHUB_REF_NAME}"
+              echo
+              echo
+              echo "**Full changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${GITHUB_REF_NAME}"
+            else
+              git log --no-merges --reverse -n 15 --pretty=format:'- %s' "${GITHUB_REF_NAME}"
+              echo
+            fi
+          } > release_notes.md
+          cat release_notes.md
       - name: Create release and upload builds
         env:
           GH_TOKEN: ${{ github.token }}
@@ -84,4 +168,4 @@ jobs:
           cp artifacts/vamp-linux-x64/vamp-linux-x64.tar.gz "dist/vamp-linux-x64-${GITHUB_REF_NAME}.tar.gz"
           gh release create "${GITHUB_REF_NAME}" dist/* \
             --title "Vamp ${GITHUB_REF_NAME}" \
-            --generate-notes
+            --notes-file release_notes.md

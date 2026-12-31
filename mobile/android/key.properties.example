@@ -1,0 +1,6 @@
+# Copy this file to mobile/android/key.properties and fill in your local paths
+# and passwords. key.properties is gitignored and must never be committed.
+storeFile=/absolute/path/to/vamp-release.jks
+storePassword=your-store-password
+keyAlias=vamp
+keyPassword=your-key-password

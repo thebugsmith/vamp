@@ -68,6 +68,8 @@ flutter build apk --release
 - Android output: `mobile/build/app/outputs/flutter-apk/app-release.apk`
 - Linux output: `mobile/build/linux/x64/release/bundle/vamp`
 
+Release signing, tag versioning and changelog steps are documented in [docs/release.md](docs/release.md).
+
 ## CLI
 
 Vamp also includes `vamp-cli` for direct analysis and automation:
